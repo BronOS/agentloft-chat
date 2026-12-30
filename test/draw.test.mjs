@@ -1,7 +1,7 @@
 // The page's own look at a tree: what is not listed there is not made, should the backend ever let it through.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draw, goesOn } from '../views/chat/draw.js'
+import { draw, goesOn, initials } from '../views/chat/draw.js'
 
 /** As much of a document as draw.js uses. It has no way to take HTML. */
 class El {
@@ -54,4 +54,19 @@ test('a name stands once for messages of one sender in five minutes: a namesake,
   const m = (more, minute = 0) => ({ by: 'users/2', app: false, who: 'Dana Wells', time: `2026-12-28T12:0${minute}:00.000Z`, ...more })
   assert.equal(goesOn(m(), m({}, 4)), true)
   for (const [before, next] of [[null, m()], [m(), m({}, 6)], [m(), m({ by: 'users/9' })], [m(), m({ by: 'users/9', app: true })], [m(), m({ app: true })], [m({ by: '' }), m({ by: '' })], [m(), m({ by: '' })]]) assert.equal(goesOn(before, next), false)
+})
+
+test('initials of any name: its first and last word, one letter where there are no capitals, whole signs only', () => {
+  for (const [name, want] of [
+    ['Dana Wells', 'DW'], ['dana wells', 'DW'], ['Dana Maria van der Wells', 'DW'], ['Dana', 'D'], ['  Dana   Wells ', 'DW'], ['Build Bot 2', 'B2'],
+    ['🦊 Dana Wells', 'DW'], ['Dana 🦊', 'D'], ['🦊Dana (Sales)', 'DS'], ['"Dana" \'Wells\'', 'DW'], ['élodie Šimek', 'ÉŠ'], ['e\u0301lodie', 'É'], ['Олег Петров', 'ОП'],
+    ['李小龍', '李'], ['山田 太郎', '山'], ['김 민수', '김'], ['محمد علي', 'م'], ['דנה לוי', 'ד'], ['გიორგი ბერიძე', 'გ'], ['Dana 李', 'D'], ['ßeta Wells', 'ß'],
+    ['𠮷野 家', '𠮷'], ['𝒟ana', '𝒟'], ['𐐨𐐩 𐐪', '𐐀𐐂'],
+    ['🦊', '🦊'], ['👩‍👩‍👧 👍🏽', '👩‍👩‍👧'], ['🇩🇪🇫🇷', '🇩🇪'], ['', '?'], [' \n', '?'], ['...', '?'], ['\u202e\u200b', '?'], ['\ud83d', '?'],
+    [`D${'\u0335'.repeat(500)}`, `D${'\u0335'.repeat(3)}`],
+  ]) {
+    const got = initials(name)
+    assert.equal(got, want, JSON.stringify(name))
+    assert.ok(got.isWellFormed())
+  }
 })

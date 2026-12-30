@@ -13,29 +13,33 @@ body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg
 #chat { box-sizing: border-box; padding: 22px 28px 14px 40px; }
 #chat > * { max-width: 760px; }
 #title { margin: 0; font-size: var(--al-text-xl); line-height: 1.3; }
-#place { margin: 2px 0 0; color: var(--al-fg-muted); font-size: var(--al-text-s); }
-#messages { margin-top: 14px; }
-#messages { display: flex; flex-direction: column; }
+#place { margin: 4px 0 0; color: var(--al-fg-muted); font-size: var(--al-text-m); }
+#messages { margin-top: 10px; display: flex; flex-direction: column; }
 #kept { max-width: 760px; margin: 0 28px 28px 40px; color: var(--al-fg-muted); font-size: var(--al-text-s); }
 #kept:empty { margin-bottom: 14px; }
 
-.day { margin: 10px 0 10px; color: var(--al-fg-subtle); font-size: var(--al-text-s); font-weight: 500; }
-.day:first-child { margin-top: 0; }
+.day { margin: 16px 0 4px; color: var(--al-fg-subtle); font-size: 12px; font-weight: 500; }
 .aside { margin: 0 0 12px; color: var(--al-fg-subtle); font-size: var(--al-text-s); }
 /* From here on it is not read yet. */
-.fresh { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; color: var(--al-accent); font-size: var(--al-text-s); font-weight: 600; }
+.fresh { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; color: var(--al-accent); font-size: 12px; font-weight: 600; }
+/* The new ones start with a day: one break, not two. */
+.fresh + .day { margin-top: -8px; }
 .fresh::after { content: ''; flex: 1; height: 1px; background: currentcolor; opacity: .45; }
 
-.bub { box-sizing: border-box; width: fit-content; max-width: min(100%, 640px); margin: 0 0 12px; padding: 9px 13px; border: 1px solid var(--al-border); border-radius: 4px 12px 12px; background: var(--al-surface-1); }
-.bub.mine { align-self: flex-end; border-radius: 12px 4px 12px 12px; background: var(--al-accent-soft); }
+/* `--beside`: the room for the initials, which stand outside the bubble. */
+.bub { --beside: 35px; position: relative; box-sizing: border-box; width: fit-content; max-width: calc(min(100%, 640px) - var(--beside)); margin: 0 0 12px var(--beside); padding: 9px 13px; border: 1px solid var(--al-border); border-radius: 4px 12px 12px; background: var(--al-surface-1); }
+/* Written by the style sheet, so that they are in no selection, no note and no copy. */
+.av { position: absolute; top: -1px; left: calc(-1px - var(--beside)); display: grid; place-items: center; width: 26px; height: 26px; overflow: hidden; border-radius: 50%; background: color-mix(in srgb, var(--al-fg) 9%, var(--al-bg)); color: color-mix(in srgb, var(--al-fg) 80%, var(--al-bg)); font-size: 10.5px; font-weight: 650; line-height: 1; white-space: nowrap; }
+.av::before { content: attr(data-initials); }
+.bub.mine { --beside: 0px; align-self: flex-end; border-radius: 12px 4px 12px 12px; background: var(--al-accent-soft); }
 /* The same person goes on. */
-.bub.on { margin-top: -8px; border-radius: 12px; }
+.bub.on { margin-top: -7px; border-radius: 12px; }
 .bub header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-.bub header :is(time, span) { color: var(--al-fg-subtle); font-size: var(--al-text-s); font-variant-numeric: tabular-nums; }
+.bub header :is(time, span) { color: var(--al-fg-subtle); font-size: 12px; font-variant-numeric: tabular-nums; }
 .bub.mine header :is(time, span) { color: var(--al-fg-muted); }
 .bub header .app { padding: 0 5px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-s); font-size: 11px; line-height: 1.45; }
 
-.body > * { margin: 0 0 8px; }
+.body > * { margin: 0 0 6px; }
 .body > :last-child, .card > :last-child { margin-bottom: 0; }
 .body :is(ul:not(.files)) { padding-left: 20px; }
 .body ul ul { margin: 0; }
@@ -47,7 +51,7 @@ body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg
 .body .gone { color: var(--al-fg-muted); font-style: italic; }
 .at { color: var(--al-accent); font-weight: 500; }
 .at.me { padding: 0 4px; border-radius: 4px; background: var(--al-accent-soft); }
-.card { margin-top: 4px; padding: 9px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); }
+.card { box-sizing: border-box; min-width: 260px; margin-top: 4px; padding: 10px 13px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); }
 .card p { margin: 0 0 6px; }
 
 .body [role='link'] { color: var(--al-accent); text-decoration: underline; cursor: pointer; }
@@ -77,4 +81,10 @@ body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg
   #chat { padding: 16px 12px 10px 38px; }
   #told { padding: 0 12px; }
   #kept { margin-inline: 38px 12px; }
+}
+/* Too narrow for both: the text has the room. */
+@media (max-width: 420px) {
+  .bub { --beside: 0px; }
+  .av { display: none; }
+  .card { min-width: 0; }
 }

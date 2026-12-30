@@ -2,7 +2,7 @@
 // message once and keeps it, so that the scroll place and the person's notes stay when another one comes.
 
 import { takeTextNotes, view } from '/sdk/1/view.js'
-import { draw, goesOn } from './draw.js'
+import { draw, goesOn, initials } from './draw.js'
 import { link } from './links.js'
 
 const $ = (id) => document.getElementById(id)
@@ -96,14 +96,15 @@ function write({ messages: list, gap, fresh }) {
       put(el('p', 'aside', 'Some messages in between are left out here. They are in Google Chat.'))
       before = null
     }
+    // Before the day, when the new ones start with one.
+    if (m.id === fresh) {
+      put(el('p', 'fresh', 'New'))
+      before = null
+    }
     const date = dayOf(m.time)
     if (date !== day) {
       put(el('h2', 'day', date))
       day = date
-      before = null
-    }
-    if (m.id === fresh) {
-      put(el('p', 'fresh', 'New'))
       before = null
     }
     const { pictures, ...said } = m
@@ -165,6 +166,13 @@ function message(m, on) {
   }
   if (m.files.length || m.more) body.append(files(m.files, m.more))
   if (!body.childNodes.length) body.append(el('p', 'gone', 'This message has no text.'))
+  if (!m.mine && !on) {
+    // The name is beside it, and says it.
+    const av = el('span', 'av')
+    av.dataset.initials = initials(m.who)
+    av.setAttribute('aria-hidden', 'true')
+    box.append(av)
+  }
   box.append(head, body)
   return { box, places }
 }

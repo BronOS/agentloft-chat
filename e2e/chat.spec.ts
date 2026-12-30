@@ -33,6 +33,8 @@ test.afterAll(async () => {
 const list = (page: Page) => page.locator('.vframe:not([hidden]) iframe[title$="a view from Test inbox"]').contentFrame()
 const chat = (page: Page) => page.locator('.vframe:not([hidden]) iframe[title$="a view from Google Chat"]').contentFrame()
 const bubble = (page: Page, text: string) => chat(page).getByRole('article').filter({ hasText: text })
+const circles = (page: Page) => chat(page).locator('.av')
+const circleOf = (page: Page, text: string) => bubble(page, text).locator('.av')
 const over = (page: Page) => page.locator('dialog.ovl[open]')
 const notes = (page: Page) => page.getByRole('complementary', { name: 'Notes' })
 const send = (page: Page) => page.getByRole('button', { name: 'Send to a new Claude Code tab', exact: true })
@@ -146,6 +148,14 @@ test('a direct message in an overlay: bubbles, a picture, files; a note on its w
   // Opened at the newest one, with a line where the new ones begin.
   await expect(chat(page).getByText('New', { exact: true })).toBeVisible()
   await expect(bubble(page, 'the numbers are in')).toBeInViewport({ ratio: 1 })
+  // Initials beside the first of one person's messages in a row, none beside the person's own, and in no text.
+  await expect(circles(page)).toHaveCount(3)
+  await expect(circleOf(page, 'The retry fix is merged.')).toHaveAttribute('data-initials', 'DW')
+  await expect(circleOf(page, 'The retry fix is merged.')).toHaveAttribute('aria-hidden', 'true')
+  await expect(circleOf(page, 'I deploy it after lunch.')).toHaveCount(0)
+  await expect(circleOf(page, 'the numbers are in')).toHaveCount(0)
+  expect(await bubble(page, 'hey, the customer call').innerText()).not.toContain('DW')
+  expect((await bubble(page, 'the numbers are in').boundingBox())!.x).toBe((await bubble(page, 'hey, the customer call').boundingBox())!.x)
   // The keys stay with the window: a page takes them by a press alone.
   expect(await f.evaluate(() => document.activeElement === document.body)).toBe(true)
   await shots(page, '1-direct')
@@ -160,7 +170,7 @@ test('a direct message in an overlay: bubbles, a picture, files; a note on its w
   await box.fill('Is it?')
   await page.keyboard.press('Enter')
   await expect(chat(page).locator('.al-note-numbers button')).toHaveText(['1'])
-  const [mark, text] = await Promise.all([chat(page).locator('.al-note-numbers button').boundingBox(), bubble(page, 'whether the retry fix').boundingBox()])
+  const [mark, text] = await Promise.all([chat(page).locator('.al-note-numbers button').boundingBox(), circleOf(page, 'whether the retry fix').boundingBox()])
   expect(mark!.x + mark!.width).toBeLessThanOrEqual(text!.x)
   const whole = notes(page).getByRole('textbox', { name: /^On the whole/ })
   await whole.click()
@@ -290,6 +300,8 @@ test('a message of an app with a card, one that is edited, one that is deleted, 
   const f = await frameOf(page)
   await expect(chat(page).locator('.card')).toContainText('Build 812 failed')
   await expect(chat(page).locator('.app')).toHaveText(['App', 'App'])
+  // An app has initials too, and one with a person's name begins a row of its own.
+  expect(await circles(page).evaluateAll((all) => all.map((c) => (c as HTMLElement).dataset.initials))).toEqual(['BB', 'MN', 'MN'])
   await expect(bubble(page, 'Send me the key').locator('header')).toContainText('Marek NovakApp')
   await expect(bubble(page, 'This message was deleted.')).toHaveCount(1)
   await expect(bubble(page, 'It is wide').locator('header')).toContainText('Edited')
@@ -303,7 +315,34 @@ test('a message of an app with a card, one that is edited, one that is deleted, 
   await shots(page, '6-alerts')
   await page.setViewportSize({ width: 390, height: 800 })
   await expect.poll(() => f.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  // No room for the circles there: the text has it.
+  await expect(circleOf(page, 'Send me the key')).toBeHidden()
+  const [narrow, whole] = await Promise.all([bubble(page, 'It is wide').boundingBox(), chat(page).locator('#messages').boundingBox()])
+  expect(narrow!.x).toBe(whole!.x)
+  expect(narrow!.width).toBeCloseTo(whole!.width, 0)
   await shots(page, '7-phone')
+})
+
+test('unread ones that start with a day: the New line, then the day, as one break', async ({ context, page }) => {
+  const { project } = await start(context, page)
+  const ops = { id: 'OPS', title: 'Operations', threaded: false, read: 1_000, messages: [
+    { from: 'users/3', ago: 3_001, text: 'the old one is back for now' }, { from: 'users/3', ago: 3_000, text: 'I look at it tomorrow' },
+    { from: 'users/3', ago: 0.3, text: 'staging is back' }, { from: 'users/3', ago: 0.2, text: 'it was the certificate again' },
+  ] }
+  g.answers((now: Answers) => ({ spaces: [...now.spaces, ops] }))
+  await look(project)
+  await topTab(page, 'Test inbox').click()
+  await listed(page, 'Operations')
+  await open(page, 'Operations', 'tab')
+  const lines = await chat(page).locator('#messages > *').evaluateAll((all) => all.map((el) => el.classList.item(0)))
+  expect(lines).toEqual(['day', 'bub', 'bub', 'fresh', 'day', 'bub', 'bub'])
+  await expect(circles(page)).toHaveCount(2)
+  await expect(circleOf(page, 'staging is back')).toBeVisible()
+  const [line, day] = await Promise.all([chat(page).locator('.fresh').boundingBox(), chat(page).locator('.fresh + .day').boundingBox()])
+  const gap = day!.y - line!.y - line!.height
+  expect(gap).toBeGreaterThanOrEqual(0)
+  expect(gap).toBeLessThanOrEqual(6)
+  await shots(page, '9-new-day')
 })
 
 test('signed out while it is open: nothing of it stays, and the page says why', async ({ context, page }) => {

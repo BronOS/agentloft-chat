@@ -7,6 +7,26 @@ const TAGS = new Set('p br strong em s u code pre ul li blockquote'.split(' '))
 export const goesOn = (before, m) =>
   Boolean(before?.by) && before.by === m.by && before.app === m.app && before.who === m.who && new Date(m.time) - new Date(before.time) < 5 * 60_000
 
+/** An emoji alone as a person sees one, with its skin, its flag or its family. */
+const EMOJI = /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}{2})/u
+const signs = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * One or two letters for a name, which may be anything: of its first and its last word that have any. Where letters have no capitals
+ * one stands alone: two would read as a word, or join. A name of emoji has its first one, and any other `?`.
+ */
+export function initials(name) {
+  const letters = name.normalize('NFC').split(/\s+/).flatMap((word) => word.match(/[\p{L}\p{N}]\p{M}{0,3}/u) ?? [])
+  if (!letters.length) return [...signs.segment(name)].map((s) => s.segment).find((s) => EMOJI.test(s) && s.length <= 20) ?? '?'
+  const [first, last] = [letters[0], letters.at(-1)].map(capital)
+  return letters.length > 1 && /\p{Lu}/u.test(first) && /[\p{Lu}\p{N}]/u.test(last) ? first + last : first
+}
+/** Georgian has capitals for whole lines alone, and one like ß none of a single letter. */
+function capital(letter) {
+  const big = letter.toUpperCase()
+  return /\p{Script=Georgian}/u.test(letter) || [...big].length > [...letter].length ? letter : big
+}
+
 /**
  * @param {any[]} nodes @param {(el: HTMLElement, href: string) => void} link gives an element that leads somewhere its keys
  * @returns {DocumentFragment}
