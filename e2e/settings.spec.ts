@@ -5,7 +5,6 @@ import { AxeBuilder, expect, test, untilHosts } from './agentloft.ts'
 import { CHAT, CLIENT, googleDaemon, type GoogleDaemon } from './google.ts'
 import { allow, button, card, google, problem, saveClient, saveSecret, shots, signedIn, start, who } from './settings.ts'
 
-test.use({ trace: { mode: 'retain-on-failure', snapshots: false } })
 
 let g: GoogleDaemon
 test.beforeEach(async () => {

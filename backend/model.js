@@ -208,7 +208,9 @@ export function itemOf(space, conv, { read, nameOf, people }) {
   const thread = conv.id !== space.id
   const who = whoOf(last, nameOf)
   const place = space.kind === 'dm' ? 'Direct message' : space.name || (space.kind === 'group' ? 'Group chat' : 'Space')
-  const title = thread ? conv.title : space.kind === 'dm' ? place : space.name || people || place
+  // Inbox shows a title and the newest words, and no place: a thread's has its space, and how it began once there is an answer.
+  const name = space.kind === 'dm' ? place : space.name || people || place
+  const title = thread && conv.title && last.at !== conv.top ? `${name}: ${conv.title}` : name
   // In one line of talk an old mention is no news: what counts is what is not read, or the newest message.
   const named = thread ? Boolean(conv.named) : Boolean(conv.named) && (read ? conv.named === last.at : after(conv.named, space.read) || conv.named === last.at)
   return {

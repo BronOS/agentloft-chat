@@ -43,7 +43,7 @@ test('conversations: a direct message, a group chat, a space without threads, an
   assert.deepEqual([gr.title, gr.read, gr.to, gr.place, gr.from.name], ['Lena Fischer, Marek Novak', true, 'group', 'Group chat', 'Lena Fischer'])
   assert.deepEqual([item(w, 'FLAT').title, item(w, 'FLAT').from.name, item(w, 'FLAT').read], ['Alerts', 'Build Bot', false])
   const a = item(w, 'OPS/threads/a')
-  assert.deepEqual([a.title, a.preview, a.from.name, a.place, a.read, a.mentionsMe], ['staging is down', 'it is back', 'Marek Novak', 'Backend', false, undefined])
+  assert.deepEqual([a.title, a.preview, a.from.name, a.place, a.read, a.mentionsMe], ['Backend: staging is down', 'it is back', 'Marek Novak', 'Backend', false, undefined])
   // By name alone: @all is none.
   assert.deepEqual([item(w, 'OPS/threads/b').mentionsMe, item(w, 'OPS/threads/c').mentionsMe], [true, undefined])
   assert.deepEqual([item(w, 'OPS/threads/b').read, item(w, 'OPS/threads/c').read], [false, true])

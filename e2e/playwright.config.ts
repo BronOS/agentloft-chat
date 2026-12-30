@@ -10,11 +10,10 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   retries: 0,
   reporter: 'list',
-  use: { trace: 'retain-on-failure', actionTimeout: 15_000 },
+  use: { trace: { mode: 'retain-on-failure', snapshots: false, screenshots: process.platform !== 'darwin' }, actionTimeout: 15_000 },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    // No pictures in WebKit's trace on a Mac: filming the window leaves surfaces behind in WindowServer until it aborts and the login
-    // session ends. The page's snapshots stay.
-    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: { mode: 'retain-on-failure', screenshots: process.platform !== 'darwin' } } },
+    // Never a trace in WebKit: on a Mac its pictures leave surfaces behind in WindowServer until it aborts and the login session ends.
+    { name: 'webkit', use: { ...devices['Desktop Safari'], trace: 'off' } },
   ],
 })

@@ -55,6 +55,15 @@ test('a direct message: who wrote what and when, the person’s own, and where t
   assert.equal(w.asked.length, n)
 })
 
+test('what came before the person’s own answer is not new', limit, async () => {
+  const g = google()
+  g.space({ id: 'OPS', title: 'Backend', read: 60, seen: { t: 45 }, messages: [{ id: 't', from: MAREK, ago: 50, text: 'down' }, { from: 'me', ago: 40, text: 'looking', thread: 't' }, { id: 'u', from: MAREK, ago: 30, text: 'up', thread: 't' }] })
+  const w = await from(g)
+  const page = w.page('spaces/OPS/threads/t')
+  await w.settle()
+  assert.equal(page.head().fresh, 't.u')
+})
+
 test('only an address of Google Chat’s own is opened', limit, async () => {
   for (const uri of ['https://evil.example/', 'http://chat.google.com/x', 'https://chat.google.com.evil.example/', 'https://a:b@chat.google.com/', 'javascript:x', '']) {
     const g = google()

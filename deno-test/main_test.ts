@@ -128,7 +128,7 @@ const listed = (p: { call: (method: string) => Promise<{ total: number; state: {
 const KEPT = { account: JSON.stringify({ clientId: ID, grant: 'G-1' }) }
 const DM = 'Direct message'
 /** The list of testkit/google/google.json, as Inbox gets it. */
-const ALL: string[] = ['Alerts', '@Sam Rivers could you look at my pull request when you have a minute?', DM, 'staging is down again, certbot renew says the certificate expired', 'Ivo Petrov, Lena Fischer', 'The office is closed on Friday']
+const ALL: string[] = ['Alerts', 'Backend', DM, 'Backend: staging is down again, certbot renew says the certificate expired', 'Ivo Petrov, Lena Fischer', 'Company news']
 /** Until it is so. The stand-in reads a file for each answer, and how long that takes is this computer's business. */
 async function until(what: string, so: () => boolean | Promise<boolean>) {
   for (const end = Date.now() + 20_000; Date.now() < end; await new Promise((go) => setTimeout(go, 2))) if (await so()) return

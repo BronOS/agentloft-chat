@@ -12,8 +12,6 @@ import {
 import { CHAT, CLIENT, googleDaemon, type Answers, type GoogleDaemon } from './google.ts'
 import { button } from './settings.ts'
 
-// No pictures in a trace on a Mac, as in playwright.config.ts, which this replaces.
-test.use({ trace: { mode: 'retain-on-failure', snapshots: false, screenshots: process.platform !== 'darwin' } })
 test.describe.configure({ timeout: 120_000 })
 
 const INBOX = 'test.inbox' as PluginId
@@ -189,7 +187,7 @@ test('a thread in a tab: a mention, a link that says where it goes, and ones tha
   const title = 'staging is down again, certbot renew says the certificate expired'
   await expect(async () => {
     await topTab(page, 'Test inbox').click()
-    await open(page, title, 'tab')
+    await open(page, `Backend: ${title}`, 'tab')
     await expect(bubble(page, 'The runbook is at')).toBeVisible({ timeout: 2_000 })
   }).toPass({ timeout: 40_000 })
   await expect(topTab(page, title)).toHaveAttribute('aria-selected', 'true')
@@ -243,11 +241,13 @@ test('Mark read and unread; a mark that Google Chat cannot show is kept here, an
   await expect(chat(page).locator('#kept')).toBeEmpty()
 
   // A later topic of the same space is marked, and the one before it is not read yet.
-  g.answers(says('BACK', { id: 'late', from: 'users/3', ago: 0.2, text: 'New: the budget for March' }))
+  const late = 'Backend: New: the budget for March'
+  g.answers(says('BACK', { id: 'late', from: 'users/3', ago: 0.3, text: 'New: the budget for March' }))
+  g.answers(says('BACK', { from: 'users/3', ago: 0.2, thread: 'late', text: 'It is in the shared folder' }))
   await look(project)
   await topTab(page, 'Test inbox').click()
-  await listed(page, 'New: the budget for March')
-  await open(page, 'New: the budget for March', 'tab')
+  await listed(page, late)
+  await open(page, late, 'tab')
   await header(page, 'Mark read').click()
   await expect(header(page, 'Mark unread')).toBeVisible()
   await expect(chat(page).locator('#kept')).toContainText('Marked read here. Google Chat still shows it unread')
@@ -255,8 +255,9 @@ test('Mark read and unread; a mark that Google Chat cannot show is kept here, an
   // The one before is as it was.
   await topTab(page, 'Test inbox').click()
   await list(page).getByRole('button', { name: 'Read the list' }).click()
-  await expect(list(page).getByRole('button', { name: '@Sam Rivers could you look at my pull request when you have a minute?', exact: false }).first()).toBeVisible()
-  await expect(list(page).getByText('could you look at my pull request when you have a minute? (read)')).toHaveCount(0)
+  await expect(list(page).getByText(`${late} (read)`)).toBeVisible()
+  await expect(list(page).getByRole('button', { name: 'Open Backend', exact: true })).toBeVisible()
+  await expect(list(page).getByText('Backend (read)')).toHaveCount(0)
 })
 
 test('a message of an app with a card, one that is edited, one that is deleted, and hostile ones do nothing', async ({ context, page }) => {

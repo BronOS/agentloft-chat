@@ -37,7 +37,7 @@ function attachedTo(raw) {
 /**
  * @param {{ space: any, conv: any, raws: any[], first: any[], more: boolean, title: string, place: string, me: string, nameOf: (id: string) => string }} o
  *   `more`: Google has older messages; `first`: the one a thread began with, when it is among those
- * @returns `rev` and `upTo`: the newest message of somebody else in it, by its name and its time; `fresh`: the first one that is not read;
+ * @returns `rev` and `upTo`: the newest message of somebody else in it, by its name and its time; `fresh`: the first one that is not read, after the person's own;
  *   `gap`: where older messages are left out, `top` or, in a thread, `first` for after its first message
  */
 export function documentOf({ space, conv, raws, first, more, title, place, me, nameOf }) {
@@ -90,7 +90,9 @@ export function documentOf({ space, conv, raws, first, more, title, place, me, n
   const start = left ? listOf(first).map(messageFrom).find((m) => m && !messages.some((x) => x.id === m.part)) : undefined
   if (start) messages.unshift(one(start))
   const lead = all.findLast((m) => !m.deleted && m.user !== me)
-  const at = messages.findIndex((m) => all.some((x) => x.part === m.id && isFresh(x)))
+  // What came before the person's own answer is no news, whatever Google has as read.
+  const mine = messages.findLastIndex((m) => m.mine)
+  const at = messages.findIndex((m, i) => i > mine && all.some((x) => x.part === m.id && isFresh(x)))
   return {
     title,
     place,

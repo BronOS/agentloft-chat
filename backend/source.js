@@ -307,10 +307,11 @@ export class Source {
     if (!conv) return undefined
     const { title, from, place } = this.#itemOf(space, conv)
     const who = from?.name ?? ''
+    const start = id === space.id ? '' : conv.title
     // In Google Chat's own way: a direct message has the name of who it is with.
     return {
-      title: space.kind === 'dm' && who ? who : title,
-      place: id !== space.id && place !== title ? place : '',
+      title: start || (space.kind === 'dm' && who ? who : title),
+      place: start && place !== start ? place : '',
       who,
       read: this.#marks.of(id, isRead(space, conv)),
       kept: this.#marks.has(id) || !conv.mark ? null : !conv.mark.read ? 'unread' : unreadIn(space, conv).start ? 'read' : 'refused',

@@ -62,7 +62,7 @@ const suites = {
     for (const name of ['agentloft-daemon', 'aloft', 'stand-in-agent']) {
       needs(join(bin, name), 'run pnpm -C client build, then cargo build -p agentloft-daemon -p aloft -p stand-in-agent')
     }
-    run(process.execPath, cli, 'test', '-c', 'e2e', ...more)
+    run(process.execPath, cli, 'test', ...(more.includes('-c') ? [] : ['-c', 'e2e']), ...more)
   },
 }
 

@@ -47,7 +47,7 @@ body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg
 .body .gone { color: var(--al-fg-muted); font-style: italic; }
 .at { color: var(--al-accent); font-weight: 500; }
 .at.me { padding: 0 4px; border-radius: 4px; background: var(--al-accent-soft); }
-.card { padding: 9px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); }
+.card { margin-top: 4px; padding: 9px 12px; border: 1px solid var(--al-border); border-radius: var(--al-radius-m); background: var(--al-bg); }
 .card p { margin: 0 0 6px; }
 
 .body [role='link'] { color: var(--al-accent); text-decoration: underline; cursor: pointer; }
