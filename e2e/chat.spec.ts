@@ -13,6 +13,9 @@ import { CHAT, CLIENT, googleDaemon, type Answers, type GoogleDaemon } from './g
 import { button } from './settings.ts'
 
 test.describe.configure({ timeout: 120_000 })
+// Where it is early afternoon now: some messages are minutes apart, and a midnight between them would be a day's line between them.
+const ahead = 14 - new Date().getUTCHours()
+test.use({ timezoneId: ahead ? `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}` : 'UTC' })
 
 const INBOX = 'test.inbox' as PluginId
 let g: GoogleDaemon

@@ -61,7 +61,7 @@ test('initials of any name: its first and last word, one letter where there are 
     ['Dana Wells', 'DW'], ['dana wells', 'DW'], ['Dana Maria van der Wells', 'DW'], ['Dana', 'D'], ['  Dana   Wells ', 'DW'], ['Build Bot 2', 'B2'],
     ['🦊 Dana Wells', 'DW'], ['Dana 🦊', 'D'], ['🦊Dana (Sales)', 'DS'], ['"Dana" \'Wells\'', 'DW'], ['élodie Šimek', 'ÉŠ'], ['e\u0301lodie', 'É'], ['Олег Петров', 'ОП'],
     ['李小龍', '李'], ['山田 太郎', '山'], ['김 민수', '김'], ['محمد علي', 'م'], ['דנה לוי', 'ד'], ['გიორგი ბერიძე', 'გ'], ['Dana 李', 'D'], ['ßeta Wells', 'ß'],
-    ['𠮷野 家', '𠮷'], ['𝒟ana', '𝒟'], ['𐐨𐐩 𐐪', '𐐀𐐂'],
+    ['क्षमा शर्मा', 'क्ष'], ['𠮷野 家', '𠮷'], ['𝒟ana', '𝒟'], ['𐐨𐐩 𐐪', '𐐀𐐂'],
     ['🦊', '🦊'], ['👩‍👩‍👧 👍🏽', '👩‍👩‍👧'], ['🇩🇪🇫🇷', '🇩🇪'], ['', '?'], [' \n', '?'], ['...', '?'], ['\u202e\u200b', '?'], ['\ud83d', '?'],
     [`D${'\u0335'.repeat(500)}`, `D${'\u0335'.repeat(3)}`],
   ]) {

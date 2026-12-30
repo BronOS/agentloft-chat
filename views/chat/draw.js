@@ -16,10 +16,17 @@ const signs = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
  * one stands alone: two would read as a word, or join. A name of emoji has its first one, and any other `?`.
  */
 export function initials(name) {
-  const letters = name.normalize('NFC').split(/\s+/).flatMap((word) => word.match(/[\p{L}\p{N}]\p{M}{0,3}/u) ?? [])
+  const letters = name.normalize('NFC').split(/\s+/).flatMap(firstLetter)
   if (!letters.length) return [...signs.segment(name)].map((s) => s.segment).find((s) => EMOJI.test(s) && s.length <= 20) ?? '?'
   const [first, last] = [letters[0], letters.at(-1)].map(capital)
   return letters.length > 1 && /\p{Lu}/u.test(first) && /[\p{Lu}\p{N}]/u.test(last) ? first + last : first
+}
+/** The first letter of a word as a person sees one: in some scripts it is several characters. A pile of marks is cut. */
+function firstLetter(word) {
+  const from = word.search(/[\p{L}\p{N}]/u)
+  if (from < 0) return []
+  const [{ segment }] = signs.segment(word.slice(from))
+  return segment.length <= 8 ? [segment] : (segment.match(/^.\p{M}{0,3}/u) ?? [])
 }
 /** Georgian has capitals for whole lines alone, and one like ß none of a single letter. */
 function capital(letter) {
