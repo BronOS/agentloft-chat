@@ -45,7 +45,7 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
   writer does (`test/format.test.mjs`, `test/draw.test.mjs`).
 - Nothing is asked of the web for a message: its own pictures come from Google's API with the person's sign-in, those of cards and GIFs are left
   out (`e2e/chat.spec.ts`).
-- Open in Google Chat uses only the address that Google gives for the space, and only on `chat.google.com` (`test/chats.test.mjs`).
+- Open in Google Chat uses only the address that Google gives for the space, and only on Google Chat's own sites (`test/chats.test.mjs`).
 - No token, secret, address or message is in a log, an error or a file but the plugin's own storage, which has the list with the first
   words of each newest message (`e2e/settings.spec.ts`).
 - No test reaches Google or uses a real account, and every message in them is made up. No private data in this repository.

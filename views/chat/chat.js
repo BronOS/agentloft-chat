@@ -20,7 +20,7 @@ function show(head) {
   // Read anew, as after the backend was started again: what is here stays until it is there.
   if (head.state === 'loading' && messages.size) return
   tell(head)
-  $('chat').hidden = head.state !== 'ready'
+  $('chat').hidden = $('last').hidden = head.state !== 'ready'
   $('kept').textContent = head.state === 'ready' ? head.kept : ''
   if (head.state !== 'ready') {
     // Not to be shown any more, or not there yet.
@@ -198,6 +198,15 @@ addEventListener('scroll', () => {
 addEventListener('resize', () => stays && toEnd())
 new ResizeObserver(() => stays && toEnd()).observe($('chat'))
 
+/** Shows a message, and takes the keyboard to it: Tab goes on from there. */
+function goTo(box) {
+  if (!box) return
+  box.tabIndex = -1
+  box.focus({ preventScroll: true })
+  box.scrollIntoView({ block: 'start', behavior: 'instant' })
+}
+$('last').addEventListener('click', () => goTo([...$('messages').querySelectorAll('article')].at(-1)))
+
 /** One came while the person reads further up. Nothing moves by itself. */
 function news(m) {
   const button = (text, className, press) => {
@@ -205,7 +214,7 @@ function news(m) {
     b.addEventListener('click', () => (press(), $('news').replaceChildren()))
     return b
   }
-  const go = button('Show it', 'al-small', () => messages.get(m.id)?.box.scrollIntoView({ block: 'start' }))
+  const go = button('Show it', 'al-small', () => goTo(messages.get(m.id)?.box))
   $('news').replaceChildren(el('span', '', `A new message from ${m.who}`), go, button('Dismiss', 'al-small al-ghost', () => {}))
 }
 

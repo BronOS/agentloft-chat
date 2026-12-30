@@ -220,6 +220,12 @@ test('a thread in a tab: a mention, a link that says where it goes, and ones tha
   await news.getByRole('button', { name: 'Show it' }).click()
   await expect(bubble(page, 'It is renewed by itself')).toBeInViewport()
   await expect(news).toBeEmpty()
+  await expect(bubble(page, 'It is renewed by itself')).toBeFocused()
+  // The same way from the top of the page, by keyboard.
+  await f.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
+  await chat(page).getByRole('button', { name: 'Go to the newest message' }).press('Enter')
+  await expect(bubble(page, 'It is renewed by itself')).toBeInViewport()
+  await expect(bubble(page, 'It is renewed by itself')).toBeFocused()
 
   // Google Chat's own page for it, in the account it is of.
   const web = context.waitForEvent('page')
@@ -293,7 +299,7 @@ test('a message of an app with a card, one that is edited, one that is deleted, 
 
 test('signed out while it is open: nothing of it stays, and the page says why', async ({ context, page }) => {
   await start(context, page)
-  await open(page, 'The office is closed on Friday', 'tab')
+  await open(page, 'Company news', 'tab')
   await expect(bubble(page, 'The office is closed on Friday')).toBeVisible()
   const settings = await context.newPage()
   await settings.goto(`${g.daemon.url}/settings/plugin/${CHAT}`)

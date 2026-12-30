@@ -67,6 +67,9 @@ body { margin: 0; min-height: 100%; background: var(--al-bg); color: var(--al-fg
 .strip { position: fixed; z-index: 2; left: 0; bottom: 0; max-width: min(100%, 90ch); box-sizing: border-box; padding: 4px 10px; border: 1px solid var(--al-border-strong); border-width: 1px 1px 0 0; border-top-right-radius: var(--al-radius-m); background: var(--al-bg-menu); color: var(--al-fg-muted); font-size: var(--al-text-s); max-height: 40vh; overflow: hidden; pointer-events: none; }
 .strip:empty { display: none; }
 #goes span { margin-left: 10px; color: var(--al-fg-subtle); white-space: nowrap; }
+#last { position: fixed; z-index: 2; top: 8px; left: 40px; }
+#last:not(:focus-visible) { clip-path: inset(50%); }
+.bub:focus-visible { outline: 2px solid var(--al-focus); outline-offset: 2px; }
 #news { position: sticky; bottom: 12px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: fit-content; max-width: calc(100% - 24px); box-sizing: border-box; margin: 0 auto; padding: 8px 10px 8px 14px; border: 1px solid var(--al-border-strong); border-radius: var(--al-radius-l); background: var(--al-bg-menu); box-shadow: 0 8px 24px var(--al-shadow); font-size: var(--al-text-s); }
 #news:empty { display: none; }
 
