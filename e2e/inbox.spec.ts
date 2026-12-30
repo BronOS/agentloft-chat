@@ -68,9 +68,9 @@ test('in Inbox: a failed sign-in, then the rows, an opened one, Mark read and Un
     const build = row(page, 'Build 812 failed')
     await build.hover()
     await build.getByRole('button', { name: /^Mark read/ }).click()
-    await expect(toast(page, 'Marked read, in Google Chat too')).toBeVisible()
+    await expect(toast(page, 'Marked read')).toBeVisible()
     await expect(build).toHaveCount(0)
-    await toast(page, 'Marked read, in Google Chat too').getByRole('button', { name: 'Undo' }).click()
+    await toast(page, 'Marked read').getByRole('button', { name: 'Undo' }).click()
     await expect(build).toBeVisible()
     await expect(badge(page)).toHaveText('3')
 
