@@ -5,8 +5,8 @@ the conversation when you open one there. It marks conversations read or unread.
 
 ![A thread in a tab, beside Inbox](screenshot.png)
 
-Messages are fetched from Google by the plugin on your computer and go nowhere else, unless you send them to an agent yourself. The
-sign-in is kept sealed by agentloft.
+Messages are fetched from Google by the plugin on your computer and go nowhere else, unless you send them to an agent yourself, or let
+Secretary read them (a setting, on from the start). The sign-in is kept sealed by agentloft.
 
 It needs agentloft 0.6.0 or newer, and Inbox to list the messages. It is installed as any plugin: Settings › Plugins, from a git tag, or
 from a folder for working on it.
