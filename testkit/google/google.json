@@ -1,0 +1,195 @@
+{
+  "me": {
+    "id": "users/1",
+    "name": "Sam Rivers",
+    "email": "sam@harbor.example"
+  },
+  "people": {
+    "users/2": "Dana Wells",
+    "users/3": "Marek Novak",
+    "users/4": "Ivo Petrov",
+    "users/5": "Lena Fischer"
+  },
+  "spaces": [
+    {
+      "id": "DMdana",
+      "type": "DIRECT_MESSAGE",
+      "read": 150,
+      "messages": [
+        {
+          "from": "users/2",
+          "ago": 1500,
+          "text": "Morning! The *retry fix* is merged. What is left:\n* deploy it to staging\n* tell _support_ what changes"
+        },
+        {
+          "from": "me",
+          "ago": 1490,
+          "text": "Great. I deploy it after lunch."
+        },
+        {
+          "from": "users/2",
+          "ago": 152,
+          "text": "",
+          "id": "pic",
+          "more": {
+            "text": "This is what the customer sees now",
+            "formattedText": "This is what the customer sees now",
+            "attachment": [
+              {
+                "name": "spaces/DMdana/messages/pic/attachments/1",
+                "contentName": "checkout-error.png",
+                "contentType": "image/png",
+                "source": "UPLOADED_CONTENT",
+                "attachmentDataRef": {
+                  "resourceName": "FILE-1"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "from": "users/2",
+          "ago": 42,
+          "text": "hey, the customer call is at 11:30, can you check whether the retry fix is on staging?"
+        },
+        {
+          "from": "users/2",
+          "ago": 41,
+          "text": "the numbers are in <https://docs.harbor.example/retries|the retry report>",
+          "more": {
+            "attachment": [
+              {
+                "contentName": "Call notes",
+                "contentType": "application/vnd.google-apps.document",
+                "source": "DRIVE_FILE",
+                "driveDataRef": {
+                  "driveFileId": "x"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "BACK",
+      "title": "Backend",
+      "read": 200,
+      "seen": {
+        "cert": 100
+      },
+      "messages": [
+        {
+          "from": "users/3",
+          "ago": 190,
+          "text": "staging is down again, `certbot renew` says the certificate expired",
+          "id": "cert"
+        },
+        {
+          "from": "me",
+          "ago": 120,
+          "text": "Looking at it.",
+          "thread": "cert"
+        },
+        {
+          "from": "users/3",
+          "ago": 60,
+          "text": "staging is back, it was the certificate again",
+          "thread": "cert"
+        },
+        {
+          "from": "users/5",
+          "ago": 35,
+          "text": "<users/1> could you look at my pull request when you have a minute?",
+          "id": "pull",
+          "mentions": [
+            "me"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "LUNCH",
+      "type": "GROUP_CHAT",
+      "read": 30,
+      "messages": [
+        {
+          "from": "users/5",
+          "ago": 75,
+          "text": "I am in at noon"
+        },
+        {
+          "from": "users/4",
+          "ago": 70,
+          "text": "pizza today?"
+        }
+      ]
+    },
+    {
+      "id": "ALERT",
+      "title": "Alerts",
+      "threaded": false,
+      "read": 300,
+      "messages": [
+        {
+          "from": "users/90",
+          "ago": 25,
+          "text": "",
+          "app": "Build Bot",
+          "more": {
+            "cardsV2": [
+              {
+                "cardId": "1",
+                "card": {
+                  "header": {
+                    "title": "Build 812 failed",
+                    "subtitle": "harbor-api, main"
+                  },
+                  "sections": [
+                    {
+                      "widgets": [
+                        {
+                          "decoratedText": {
+                            "topLabel": "Step",
+                            "text": "<b>integration tests</b>"
+                          }
+                        },
+                        {
+                          "buttonList": {
+                            "buttons": [
+                              {
+                                "text": "Open the build",
+                                "onClick": {
+                                  "openLink": {
+                                    "url": "https://ci.harbor.example/812"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "NEWS",
+      "title": "Company news",
+      "read": 4000,
+      "messages": [
+        {
+          "from": "users/5",
+          "ago": 4400,
+          "text": "The office is closed on Friday",
+          "id": "fri"
+        }
+      ]
+    }
+  ]
+}

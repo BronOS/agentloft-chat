@@ -1,0 +1,75 @@
+{
+  "api": 2,
+  "id": "bronos.chat",
+  "name": "Google Chat",
+  "version": "1.0.0",
+  "sdk": "^1.0",
+  "scope": "app",
+  "keepRunning": true,
+  "main": "backend/main.ts",
+  "description": "Gives your unread messages to Inbox and shows the conversation when you open one. It can mark a conversation read or unread, and cannot write in it.",
+  "author": "BronOS",
+  "icon": "bubble",
+  "capabilities": {
+    "net": ["chat.googleapis.com", "people.googleapis.com", "accounts.google.com", "oauth2.googleapis.com"],
+    "oauth": ["accounts.google.com"],
+    "protocol": ["links.open"]
+  },
+  "contributes": {
+    "services": { "provides": { "inbox-feed": "1.0" } },
+    "views": [
+      { "id": "account", "page": "views/settings/index.html", "title": "Account", "hosts": ["settings"] },
+      { "id": "chat", "page": "views/chat/index.html", "title": "Conversation", "hosts": ["overlay", "tab"], "notes": true }
+    ],
+    "actions": [
+      { "id": "read", "label": "Mark read", "place": "viewFrame", "view": "chat", "icon": "check" },
+      { "id": "web", "label": "Open in Google Chat", "place": "viewFrame", "view": "chat", "icon": "external" }
+    ],
+    "settings": {
+      "fields": [
+        {
+          "key": "clientId",
+          "type": "string",
+          "label": "Client ID",
+          "description": "Of the Google app you made: copy it from the page Clients in Google’s console. It ends in .apps.googleusercontent.com. The one you use for Gmail works here too. The steps are under Account.",
+          "maxLength": 200
+        },
+        {
+          "key": "clientSecret",
+          "type": "secret",
+          "label": "Client secret",
+          "description": "Google shows it together with the client ID, when you make the client. It starts with GOCSPX-. Kept sealed on this computer."
+        },
+        {
+          "key": "days",
+          "type": "choice",
+          "label": "How far back",
+          "description": "For chats you have read. Unread ones are here for 30 days.",
+          "options": [
+            { "id": "1", "label": "1 day" },
+            { "id": "3", "label": "3 days" },
+            { "id": "7", "label": "7 days" },
+            { "id": "30", "label": "30 days" }
+          ],
+          "default": "7"
+        },
+        {
+          "key": "minutes",
+          "type": "integer",
+          "label": "Look for new messages every",
+          "description": "In minutes, from 1 to 60.",
+          "min": 1,
+          "max": 60,
+          "default": 2
+        },
+        {
+          "key": "fullText",
+          "type": "boolean",
+          "label": "Secretary may read whole conversations",
+          "description": "Off: it sorts by the title and the first lines of the newest message.",
+          "default": true
+        }
+      ]
+    }
+  }
+}

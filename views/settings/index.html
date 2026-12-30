@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Account</title>
+    <link rel="stylesheet" href="/sdk/1/al.css" />
+    <link rel="stylesheet" href="settings.css" />
+    <script type="module" src="settings.js"></script>
+  </head>
+  <body>
+    <main id="account" hidden>
+      <div class="problem" role="alert">
+        <div class="al-notice" id="problem" hidden>
+          <div class="al-notice-text">
+            <b id="problem-title"></b>
+            <span id="problem-text"></span>
+            <div class="al-notice-actions">
+              <button type="button" class="al-small" id="problem-sign-in">Sign in</button>
+              <button type="button" class="al-small" id="problem-again">Check again</button>
+              <button type="button" class="al-small" id="problem-page"></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="al-set-row">
+        <div class="al-set-text" role="status">
+          <span class="al-set-label" id="who"></span>
+          <small id="what"></small>
+        </div>
+        <div class="al-set-control">
+          <button type="button" id="sign-in">Sign in</button>
+          <button type="button" id="cancel" hidden>Cancel</button>
+          <button type="button" id="sign-out" hidden>Sign out</button>
+        </div>
+      </div>
+      <!-- The names on Google's pages, as of December 2026: https://support.google.com/cloud/answer/15544987 (the app),
+           .../15549945 (audience), .../15549135 (data access), .../15549257 (the client and its secret), and
+           https://developers.google.com/workspace/chat/configure-chat-api (the Chat app). Only Google can show that its pages still
+           look so. words.js names steps 3 and 5. -->
+      <details id="steps">
+        <summary>How to make your Google app</summary>
+        <p>
+          Google lets a program read your chats only through an app that is registered there. This one is yours alone: agentloft
+          has none of its own, and nobody else gets your messages. It works only with a Google Workspace account, from work or
+          school. A personal Gmail account cannot be used.
+        </p>
+        <p>
+          <b>Did you make a client of the type “Desktop app” before,</b> for Gmail in agentloft or for cc-cockpit? You can use it
+          again: save its client ID and its client secret in Settings, above on this page. A client from cc-cockpit’s Google Chat
+          has the rest already, so go on with step 7. For one made for Gmail, do steps 2, 3 and 5 in the same project first.
+        </p>
+        <ol>
+          <li>
+            <b>Make a project.</b> Sign in to Google with your work account. Any name will do, and under Organization choose your company.
+            <a href="https://console.cloud.google.com/projectcreate">New project</a>
+          </li>
+          <li>
+            <b>Turn on two APIs.</b> On each page check that your project is the one picked at the top, then press Enable. The People
+            API gives the names of people.
+            <a href="https://console.cloud.google.com/apis/library/chat.googleapis.com">Google Chat API</a>
+            <a href="https://console.cloud.google.com/apis/library/people.googleapis.com">People API</a>
+          </li>
+          <li>
+            <b>Fill in the Chat app configuration.</b> Google wants it before it takes a read mark. App name: agentloft. Avatar URL:
+            <code>https://developers.google.com/chat/images/quickstart-app-avatar.png</code> Description: Inbox. Turn “Enable
+            Interactive features” off, then press Save. Nobody can write to this app.
+            <a href="https://console.cloud.google.com/apis/api/chat.googleapis.com/hangouts-chat">Configuration</a>
+          </li>
+          <li>
+            <b>Register the app.</b> Press Get started. Give it a name without “Google” in it, and your email address. As the
+            audience choose Internal: then only people of your company can sign in with it, and the sign-in does not end by itself.
+            <a href="https://console.cloud.google.com/auth/overview">Google Auth Platform</a>
+          </li>
+          <li>
+            <b>Say what it may ask for.</b> Press Add or remove scopes, and paste these four into the box “Manually add scopes”. Then
+            press Add to table, Update and Save.
+            <a href="https://console.cloud.google.com/auth/scopes">Data access</a>
+            <code class="lines"
+              >https://www.googleapis.com/auth/chat.spaces.readonly
+https://www.googleapis.com/auth/chat.messages.readonly
+https://www.googleapis.com/auth/chat.users.readstate
+https://www.googleapis.com/auth/directory.readonly</code
+            >
+          </li>
+          <li>
+            <b>Make the client.</b> Press Create client and choose the type Desktop app. Copy its client ID (it ends
+            in .apps.googleusercontent.com) and its client secret (it starts with GOCSPX-) into Settings, above on this page, and
+            save each. Google shows the secret only this once.
+            <a href="https://console.cloud.google.com/auth/clients">Clients</a>
+          </li>
+          <li>
+            <b>Sign in</b>, here, with your work account. Leave every box on Google’s page ticked. If Google says that access is
+            blocked, the app’s audience is not Internal, or you picked another account. If it warns that it has not verified the
+            app, which is your own, choose Advanced, then “Go to” and its name.
+          </li>
+        </ol>
+      </details>
+    </main>
+    <p id="off" class="off" hidden></p>
+  </body>
+</html>
