@@ -34,6 +34,9 @@ test('links: their words, where they go when the words say otherwise, and none t
     ['<https://harbor.example/a|the plan>', 'p[a(href=https://harbor.example/a)[the plan]]'],
     ['<https://evil.example/|https://bank.example>', 'p[a(href=https://evil.example/,goes=evil.example)[https://bank.example]]'],
     ['<mailto:tom@harbor.example|tom@harbor.example>', 'p[tom@harbor.example]'],
+    // Another part of a site may be somebody else's.
+    ['<https://preview.harbor.example/|harbor.example>', 'p[a(href=https://preview.harbor.example/,goes=preview.harbor.example)[harbor.example]]'],
+    ['<https://www.harbor.example/a|harbor.example>', 'p[a(href=https://www.harbor.example/a)[harbor.example]]'],
     // Refused, and nothing of what was written is lost.
     ['<https://good.example@evil.example/|good.example>', 'p[<https://good.example@evil.example/|good.example>]'],
     ['<javascript:alert(1)|press>', 'p[<javascript:alert(1)|press>]'],
@@ -64,7 +67,15 @@ test('a card: its words and links, without its pictures', () => {
 
 test('text for an agent: marks, lists and where links go stay readable', () => {
   assert.equal(textOf(tree('*Do* it for ~400~ 350:\n* one\n    * deep\n* two\n> old\n`x`')), 'Do it for ~~400~~ 350:\n\n- one\n  - deep\n- two\n\n> old\n\nx')
-  assert.match(textOf(tree('<https://harbor.example/a|the plan>')), /the plan <https:\/\/harbor\.example\/a>/)
+  for (const [text, want] of [
+    ['<https://harbor.example/a|the plan>', 'the plan <https://harbor.example/a>'],
+    // Only what the words say in full is left out: `http` is another address.
+    ['<http://harbor.example/a|https://harbor.example/a>', 'https://harbor.example/a <http://harbor.example/a>'],
+    ['<http://harbor.example/a|harbor.example/a>', 'harbor.example/a <http://harbor.example/a>'],
+    ['<https://harbor.example/a|harbor.example/a>', 'harbor.example/a'],
+    ['https://harbor.example/', 'https://harbor.example/'],
+    ['https://harbor.example', 'https://harbor.example'],
+  ]) assert.equal(textOf(tree(text)), want)
 })
 
 test('only known elements, no control characters, and no text that takes long', { timeout: 10_000 }, () => {

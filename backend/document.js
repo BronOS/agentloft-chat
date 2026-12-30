@@ -37,7 +37,7 @@ function attachedTo(raw) {
 /**
  * @param {{ space: any, conv: any, raws: any[], first: any[], more: boolean, title: string, place: string, me: string, nameOf: (id: string) => string }} o
  *   `more`: Google has older messages; `first`: the one a thread began with, when it is among those
- * @returns `rev` and `upTo`: the newest message of somebody else in it, by its name and its time; `fresh`: the first one that is not read, after the person's own;
+ * @returns `rev` and `upTo`: the newest message of somebody else in it, by its name, and up to when it shows all; `fresh`: the first one that is not read, after the person's own;
  *   `gap`: where older messages are left out, `top` or, in a thread, `first` for after its first message
  */
 export function documentOf({ space, conv, raws, first, more, title, place, me, nameOf }) {
@@ -97,7 +97,7 @@ export function documentOf({ space, conv, raws, first, more, title, place, me, n
     title,
     place,
     rev: lead?.part ?? '',
-    upTo: lead?.at ?? '',
+    upTo: (lead ?? all.at(-1))?.at ?? '',
     fresh: at > 0 ? messages[at].id : null,
     gap: left ? (start ? 'first' : 'top') : null,
     uri: uriOf(space.uri),

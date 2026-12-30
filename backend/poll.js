@@ -6,7 +6,8 @@
 // - Reading moves no such time. So a space is looked at too when something in it is unread or was marked, and now and then each one.
 // - Of a space first its read time, then its newest messages when there may be new ones, then the read times of its threads that
 //   have replies. One after another, for Google counts by space too: 15 reads a second.
-// - One space that Google does not give costs itself. Only IN_A_ROW of them, with no answer in between, are a fault of the whole.
+// - One space that Google does not give costs itself. Only IN_A_ROW of them, with no answer in between, are a fault of the whole. A call
+//   that nobody answers takes long, so as many of those end the look whatever comes in between, and nothing more is asked.
 
 import { ChatError, ofOne } from './http.js'
 import { isSpace, spaceOf } from './ids.js'
@@ -19,6 +20,8 @@ const IN_A_ROW = 5
 /** The newest messages of a space, and its threads that are kept. */
 const MESSAGES = 200
 const THREADS = 150
+/** The list of spaces may know of a message before the messages do: so often it is asked for again. A deleted one looks the same. */
+const LAG = 3
 /** Of a group chat without a name. */
 const PEOPLE = 6
 
@@ -27,13 +30,18 @@ const bad = () => new ChatError('bad', 'Google’s answer is no list.')
 
 /**
  * @param {{
- *   ask: (name: string, args?: object) => Promise<any>, since: number, me: string, all: boolean, anew: boolean,
+ *   ask: (name: string, args?: object) => Promise<any>, since: number, me: string, all: boolean, anew: boolean, texts?: boolean,
  *   names: import('./names.js').Names,
  *   box: { get(id: string): any, listed(spaces: Map<string, any>): void, beat(): number, got(space: any, beat: number): void, failed(id: string): void },
  * }} o `since`: what is older is not looked at, in ms; `all`: also the read times of spaces where nothing seems to have happened;
- *   `anew`: also their messages
+ *   `texts`: also their messages, for what was edited or deleted; `anew`: all of it
  */
-export async function poll({ ask, since, me, all, anew, names, box }) {
+export async function poll({ ask, since, me, all, anew, texts = false, names, box }) {
+  /** Why the look ends here. */
+  let stop = null
+  /** Calls nobody answered, and whether one for names was among them. */
+  let lost = 0
+  let nameless = false
   const spaces = new Map((await everySpace()).filter((s) => s.active && ms(s.active) > since).map((s) => [s.id, s]))
   const hits = await mentions(spaces)
   box.listed(spaces)
@@ -82,7 +90,6 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
   }
 
   async function readAll(list) {
-    let stop = null
     let row = 0
     const next = list.values()
     const one = async () => {
@@ -97,7 +104,8 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
           if (e?.kind !== 'notFound' && !ofOne(e)) stop ??= e
           else {
             box.failed(space.id)
-            if (++row >= IN_A_ROW) stop ??= e
+            if (e.kind === 'network') lost++
+            if (++row >= IN_A_ROW || lost >= IN_A_ROW) stop ??= e
           }
         }
       }
@@ -111,7 +119,8 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
     const read = nanos(answer?.lastReadTime) ? stamp(answer.lastReadTime) : ''
     const unread = had && [...had.convs.values()].some((c) => isUnread(had, c))
     let space = { ...s, read, from: had?.from ?? '', people: had?.people ?? [], convs: had?.convs ?? new Map(), stale: false }
-    if (!had || had.stale || had.active !== s.active || found.length || anew || (all && unread)) {
+    space.lag = had?.lag
+    if (!had || had.stale || had.active !== s.active || found.length || anew || texts || (all && unread)) {
       const { messages = [], nextPageToken } = (await ask('messages', { space: s.id, size: MESSAGES })) ?? {}
       if (!Array.isArray(messages)) throw bad()
       const times = messages.map((m) => stamp(m?.createTime)).filter(Boolean)
@@ -120,6 +129,8 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
       await named(raws)
       space = { ...space, from, convs: conversationsOf(space, raws, { me, from, nameOf: (id) => names.of(id) }) }
       const met = raws.map(messageFrom).filter((m) => m?.user && !m.bot && m.user !== me)
+      space.lag = after(s.active, times.sort(byTime).at(-1) ?? '') ? ((had?.active === s.active && had.lag) || 0) + 1 : 0
+      space.stale = space.lag > 0 && space.lag <= LAG
       space.people = [...new Set([...met.map((m) => m.user), ...space.people])].slice(0, PEOPLE)
     }
     // An unread one that is too old to be shown leaves a hole in what is known of the space.
@@ -127,7 +138,10 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
     const rest = [...space.convs.values()].filter((c) => ms(c.last.at) > since).sort((a, b) => byTime(b.last.at, a.last.at))
     for (const c of [...old, ...rest.slice(THREADS)]) if (after(c.last.at, space.from)) space.from = c.last.at
     space.convs = new Map(rest.slice(0, THREADS).map((c) => [c.id, { ...c }]))
-    for (const conv of space.convs.values()) if (conv.id !== s.id) await readThread(space, conv, had?.convs.get(conv.id))
+    for (const conv of space.convs.values()) {
+      if (stop) throw stop
+      if (conv.id !== s.id) await readThread(space, conv, had?.convs.get(conv.id))
+    }
     return space
   }
 
@@ -148,13 +162,13 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
     else space.stale = true
   }
 
-  /** A call whose failure costs this thread alone. */
+  /** A call whose failure costs this thread alone. One that nobody answers is not asked again for the next thread. */
   async function one(name, args) {
     try {
       return await ask(name, args)
     } catch (e) {
       if (e?.kind === 'notFound') return {}
-      if (!ofOne(e)) throw e
+      if (!ofOne(e) || e.kind === 'network') throw e
       return null
     }
   }
@@ -163,8 +177,10 @@ export async function poll({ ask, since, me, all, anew, names, box }) {
   async function named(raws) {
     const met = names.learn(raws)
     met.delete(me)
+    if (nameless) return
     await names.look(met, ask).catch((e) => {
       if (e?.kind === 'auth' || e?.kind === 'cancelled' || e?.name === 'AccountError') throw e
+      nameless ||= e?.kind === 'network'
     })
   }
 }

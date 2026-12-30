@@ -39,6 +39,9 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
 
 - `http.js` calls only the addresses it lists, exactly as it writes them: GET, and one PATCH for each of the two read times, with only
   `lastReadTime` (`test/http.test.mjs`).
+- A view belongs to the account it was opened with: its key has both (`keyOf` in `chats.js`), so an old tab never shows, sends or marks for
+  the next account (`test/chats.test.mjs`).
+- Mark read in a view goes up to what its page said it has drawn (`saw`), not to what the backend has.
 - A mark never reaches further than the person saw and never changes another conversation; one that Google cannot take so is kept here, says
   so in the opened conversation, and ends with the next message (`test/source.test.mjs`, random rounds against a model of Google).
 - No message's text is ever HTML in a page: it reaches it as a tree with listed elements, and links only to http, https and mailto, whatever its

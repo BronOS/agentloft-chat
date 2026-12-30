@@ -1,6 +1,9 @@
 // A message's tree (format.js, cards.js) as text: what an agent gets, and the one line of the list. It is one walk over the tree
 // the page is drawn from, so it says what the person sees.
 
+/** Whether the words of a link are its address, so that nothing is hidden: with `https` left out, but no `http`. */
+const isWritten = (href, words) => [words, `https://${words}`].some((v) => v === href || `${v}/` === href)
+
 const BLOCK = new Set(['p', 'div'])
 
 /**
@@ -19,8 +22,7 @@ export function textOf(nodes, bare = false) {
     if (n.t === 's' && !bare) return `~~${inner.replace(/~(?=~)/g, '~ ')}~~`
     if (n.t === 'a' && !bare) {
       const { href } = n.a
-      const short = (v) => v.replace(/^https?:\/\/(www\.)?|\/$/g, '')
-      return short(inner.trim()) === short(href) ? inner : `${inner} <${href.length > 200 ? `${href.slice(0, 200)}…` : href}>`
+      return isWritten(href, inner.trim()) ? inner : `${inner} <${href.length > 200 ? `${href.slice(0, 200)}…` : href}>`
     }
     return BLOCK.has(n.t) ? `\n${inner}\n` : inner
   }

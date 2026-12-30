@@ -38,6 +38,8 @@ function show(head) {
   if (stays) toEnd()
   else if (came) news(came)
   first = false
+  // What Mark read is about: what came after it was never on this page.
+  view.post({ chat, do: 'saw', upTo: head.upTo }).catch(() => {})
 }
 
 function tell({ state, notice }) {
@@ -52,7 +54,7 @@ function tell({ state, notice }) {
   $('waiting').textContent = 'Reading the conversation from Google Chat…'
 }
 
-$('again').addEventListener('click', () => view.post({ chat, do: 'again' }).catch(() => {}))
+$('again').addEventListener('click', () => view.post({ chat, account, do: 'again' }).catch(() => {}))
 
 /** The messages, with a line for each day and for what is left out. Answers the newest one that came since, by somebody else. */
 function write({ messages: list, gap, fresh }) {

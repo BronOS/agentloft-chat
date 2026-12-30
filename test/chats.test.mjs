@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { deflateSync } from 'node:zlib'
 import { test } from 'node:test'
 import { loadPictures, pictureOf } from '../backend/pictures.js'
+import { fromKey, keyOf } from '../backend/chats.js'
 import { Chat, no } from '../testkit/google/chat.js'
 import { gate, MINUTE, START, world } from './world.mjs'
 
@@ -204,7 +205,7 @@ test('what cannot be read is said, stays shown when it was, and comes back by it
   g.leave('DM')
   w.chats.again('spaces/DM')
   await w.settle()
-  assert.deepEqual([page.head().state, page.head().notice.title, page.head().messages.length], ['ready', 'This conversation is no longer in Google Chat', 1])
+  assert.deepEqual([page.head().state, page.head().notice.title, page.head().messages.length], ['ready', 'This conversation is no longer in the list', 1])
 })
 
 test('signed out: nothing of it is shown or given any more, nor what was on its way', limit, async () => {
@@ -247,4 +248,100 @@ test('messages nobody expects break nothing', limit, async () => {
   assert.equal(page.head().state, 'ready')
   assert.ok(page.head().messages.some((m) => m.id === 'ok.ok'))
   assert.ok((await w.chats.text('spaces/DM')).includes('fine'))
+})
+
+test('an open view of an earlier account shows, sends and marks nothing of the same conversation of the next one', limit, async () => {
+  const g = google()
+  dm(g, [{ from: DANA, ago: 5, text: 'for both' }])
+  const w = await from(g)
+  const old = w.page('spaces/DM')
+  w.chats.pagesAre([old])
+  await w.settle()
+  const first = w.r.account.owner
+  await w.r.account.signOut()
+  g.me = { id: 'users/7', name: 'Kim Berg', email: 'kim@harbor.example' }
+  await w.r.signIn({ grant: 'G-7', accessToken: w.accessToken })
+  await w.settle()
+  const second = w.r.account.owner
+  assert.ok(second && first !== second)
+  w.chats.open('spaces/DM')
+  const next = w.page('spaces/DM')
+  w.chats.pagesAre([old, next])
+  await w.settle()
+  assert.deepEqual([next.head().state, next.head().messages.length], ['ready', 1])
+  assert.deepEqual([old.head().state, old.head().messages, w.labels.get(old.placement).off, w.labels.get(old.placement).web], ['none', [], true, false])
+  await assert.rejects(w.chats.text('spaces/DM', first), /earlier sign-in/)
+  assert.deepEqual([await w.chats.mark('spaces/DM', first, old.placement), w.chats.address('spaces/DM', first)], [null, ''])
+  assert.equal(g.unread('DM').length, 1)
+  assert.match(await w.chats.text('spaces/DM', second), /for both/)
+  // As after a start of the backend, when nothing of the first is in memory.
+  const fresh = w.page('spaces/DM', { owner: first })
+  assert.deepEqual([fresh.first.state, fresh.first.messages], ['none', []])
+  assert.notEqual(keyOf(first, 'spaces/DM'), keyOf(second, 'spaces/DM'))
+  assert.deepEqual(fromKey(keyOf(second, 'spaces/A/threads/b')), { owner: second, id: 'spaces/A/threads/b' })
+})
+
+test('Mark read is about what the page has drawn: not the list’s newer one, nor one on its way to the page, nor before anything shows', limit, async () => {
+  const g = google()
+  dm(g, [{ id: 'a', from: DANA, ago: 5, text: 'one' }])
+  const w = await from(g)
+  const hold = gate()
+  w.before = async ({ name }) => (name === 'messages' ? hold.then(() => undefined) : undefined)
+  const page = w.page('spaces/DM')
+  w.chats.pagesAre([page])
+  await w.settle()
+  // Nothing is on it yet: no mark, and no button for one.
+  assert.deepEqual([page.head().state, w.labels.get(page.placement).off, await w.chats.mark('spaces/DM')], ['loading', true, null])
+  hold.open()
+  w.before = async () => {}
+  await w.settle()
+  assert.equal(w.labels.get(page.placement).off, false)
+  // The backend has a newer one and has sent it: the page is still at the first.
+  page.draws = false
+  const b = g.say('DM', { from: DANA, ago: 0, text: 'two' })
+  await w.pass(3 * MINUTE)
+  assert.equal(page.head().messages.length, 2)
+  assert.equal(await w.chats.mark('spaces/DM', undefined, page.placement), false, 'it is not done with')
+  assert.deepEqual([g.unread('DM'), w.item('spaces/DM').read], [[b], false])
+  w.chats.saw(page, page.head().upTo)
+  assert.equal(await w.chats.mark('spaces/DM', undefined, page.placement), true)
+  assert.deepEqual(g.unread('DM'), [])
+})
+
+test('an open conversation follows what is edited and deleted in Google Chat, though nothing of the list moves', limit, async () => {
+  const g = google()
+  dm(g, [{ id: 'a', from: DANA, ago: 9, text: 'the password is x' }, { id: 'b', from: DANA, ago: 8, text: 'at noon' }, { id: 'c', from: DANA, ago: 5, text: 'ok?' }], { read: 0 })
+  const w = await from(g)
+  const page = w.page('spaces/DM')
+  w.chats.pagesAre([page])
+  await w.settle()
+  g.edit('DM', 'a.a', null)
+  g.edit('DM', 'b.b', { text: 'at one', formattedText: 'at one' })
+  await w.pass(3 * MINUTE)
+  assert.deepEqual(page.head().messages.map((m) => [m.deleted, m.edited]), [[true, false], [false, true], [false, false]])
+  const text = await w.chats.text('spaces/DM')
+  assert.match(text, /at one/)
+  assert.doesNotMatch(text, /password|at noon/)
+  // Nobody looks at it: it is not asked for again.
+  w.chats.pagesAre([])
+  const n = w.count('messages')
+  await w.pass(6 * MINUTE)
+  assert.equal(w.count('messages'), n)
+})
+
+test('one that comes while the conversation is read is on the page after it', limit, async () => {
+  const g = google()
+  dm(g, [{ id: 'a', from: DANA, ago: 5, text: 'one' }])
+  const w = await from(g)
+  const hold = gate()
+  let n = 0
+  w.after = async ({ name }) => (name === 'messages' && n++ === 0 ? hold.then(() => undefined) : undefined)
+  const page = w.page('spaces/DM')
+  w.chats.pagesAre([page])
+  await w.settle()
+  g.say('DM', { from: DANA, ago: 0, text: 'two' })
+  await w.pass(2 * MINUTE + 1_000)
+  hold.open()
+  await w.settle()
+  assert.equal(page.head().messages.length, 2)
 })

@@ -37,7 +37,7 @@ const LEFT = 'signedOut'
 const EARLY_MS = 60_000
 /** How long the daemon gets to let go of a sign-in given up, before the next one. */
 const LET_GO_MS = 100
-/** A sign-out that is not finished is tried again after so long, then longer each time. */
+/** What the secret store still needs is tried again after so long, then longer each time. */
 const LEAVE_MS = 5_000
 const LEAVE_MAX_MS = 60_000
 
@@ -109,7 +109,7 @@ export class Account {
   /** What the secret store still needs: to be read once, a sign-out to be finished, the record to be written. */
   #unread = true
   #leaving = false
-  /** Whether `#leaveOn` runs. */
+  /** Whether `#openOn` runs. */
   #trying = false
   #unsaved = false
   #line = Promise.resolve()
@@ -194,7 +194,7 @@ export class Account {
         return true
       } catch {
         this.#problem = this.#leaving ? 'leaving' : 'locked'
-        if (this.#leaving) void this.#leaveOn()
+        void this.#openOn()
         return false
       }
     })
@@ -220,13 +220,16 @@ export class Account {
     this.#unsaved = false
   }
 
-  /** Goes on with a sign-out that could not be finished: while not even its mark is written, a restart would undo it. */
-  async #leaveOn() {
+  /**
+   * Goes on with what the store did not take or give: it may be unlocked any time, and nobody says so. Of a sign-out that could not be
+   * finished not even the mark may be written, and then a restart would undo it.
+   */
+  async #openOn() {
     if (this.#trying) return
     this.#trying = true
-    for (let ms = LEAVE_MS; this.#leaving; ms = Math.min(2 * ms, LEAVE_MAX_MS)) {
+    for (let ms = LEAVE_MS; !this.#settled; ms = Math.min(2 * ms, LEAVE_MAX_MS)) {
       await this.#own(() => this.#o.wait(ms))
-      if (this.#leaving && (await this.#own(() => this.#open()))) this.#o.changed()
+      if (!this.#settled && (await this.#own(() => this.#open()))) await this.#own(() => this.look())
     }
     this.#trying = false
   }
@@ -431,7 +434,7 @@ export class Account {
     this.#o.changed()
   }
 
-  /** Asks Google who it is: whether all works, and what is wrong when it does not. Never rejects. */
+  /** Asks Google who it is: whether all works, and what is wrong when it does not. Never rejects: answers why a call failed. */
   check() {
     const { signal } = this.#over
     if (this.#checking?.signal !== signal) {
@@ -462,8 +465,9 @@ export class Account {
         await this.#inLine(() => this.#write())
       }
       this.#o.changed()
-    } catch {
-      // `call` has said what is wrong.
+    } catch (e) {
+      // `call` has said what is wrong, but for a wait or a fault of the People API's.
+      return e
     }
   }
 
@@ -586,6 +590,7 @@ export class Account {
       this.#unsaved = false
     } catch {
       this.#unsaved = true
+      void this.#openOn()
     }
     return !this.#unsaved
   }

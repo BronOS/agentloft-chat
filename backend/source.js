@@ -30,6 +30,8 @@ const UNREAD_DAYS = 30
 /** Every space is looked at so often: a conversation marked unread in Google Chat shows no other way. */
 const ALL_EVERY = 10
 const ALL_MS = 20 * MINUTE
+/** All messages of the list are read again so often: one that was edited or deleted moves nothing that says so. */
+const TEXTS_MS = 6 * 60 * MINUTE
 /** The first wait after a failure, doubled each time up to the last one. Google asks for that:
  * https://developers.google.com/workspace/chat/limits#exponential-backoff */
 const RETRY = { network: 30_000, busy: MINUTE, other: 5 * MINUTE }
@@ -95,6 +97,8 @@ export class Source {
 
   #looks = 0
   #allAt = 0
+  /** When all messages were read, by the wall clock, over a restart too. */
+  #textsAt = 0
   #anew = false
   #due = 0
   #failed = 0
@@ -105,14 +109,16 @@ export class Source {
   #stopped = false
   #unkept = false
   #wasSignedIn = false
+  /** The ids of each call that marks many: the list is made once for all of them, and not for each. */
+  #many = new Set()
 
   /**
    * @param {{ account: import('./account.js').Account, storage: object, emit: (project: string, event: string, data: object) => Promise<void>,
    *   time: import('./limit.js').Time, warn: (what: string) => void, changed: () => void,
    *   refusal: (code: string, message: string, more?: object) => Error, random?: () => number,
-   *   chats?: { seen(space: object): void, shown(): void } }} o
+   *   chats?: { seen(space: object): void, shown(): void, looked(): void } }} o
    *   `refusal` makes the errors a caller gets; `changed` is told when `problem` may be another; `chats` are the opened ones
-   *   (chats.js): each hears of a look at its space, and that the list may be another
+   *   (chats.js): each hears of a look at its space, that the list may be another, and that a look went well
    */
   constructor(o) {
     this.#o = { random: Math.random, ...o }
@@ -129,7 +135,7 @@ export class Source {
         return this.#oneMark(() => this.#send(id, read, upTo, owner))
       },
       done: () => {},
-      changed: () => this.#show(),
+      changed: (id) => [...this.#many].some((ids) => ids.has(id)) || this.#show(),
     })
   }
 
@@ -235,17 +241,17 @@ export class Source {
     }
     if (typeof read !== 'boolean') throw this.#o.refusal('badParams', 'read is true or false')
     if (this.#marks.full) throw this.#o.refusal('limited', 'Too many marks are on their way to Google Chat.', { retryMs: 10_000 })
-    const done = []
-    const refused = []
-    const one = async (id) => {
-      const failed = await this.mark(id, read)
-      if (failed) refused.push({ id, ...failed })
-      else done.push(id)
-    }
     // The oldest first: the space's read time goes over a thread only when those before it are read.
     const at = (id) => ms(this.#conv(id)?.last.at)
-    await Promise.all([...new Set(ids)].sort((a, b) => at(a) - at(b)).map(one))
-    return { done, refused }
+    const all = [...new Set(ids)].sort((a, b) => at(a) - at(b))
+    const many = new Set(all)
+    this.#many.add(many)
+    const marking = all.map((id) => this.mark(id, read))
+    // They all are on their way by now: once they show, and once they are settled.
+    await this.#own(() => this.#show())
+    const failed = await Promise.all(marking).finally(() => this.#many.delete(many))
+    this.#show()
+    return { done: all.filter((_, i) => !failed[i]), refused: all.flatMap((id, i) => (failed[i] ? [{ id, ...failed[i] }] : [])) }
   }
 
   /**
@@ -279,7 +285,7 @@ export class Source {
     this.#texts.push(now)
     let doc
     try {
-      doc = await this.whole(id)
+      doc = await this.whole(id, there)
     } catch (e) {
       if (e?.kind === 'notFound' || e?.kind === 'cancelled') return null
       const [reason, text] = whyOf(e)
@@ -321,15 +327,15 @@ export class Source {
     }
   }
 
-  /** A conversation as its page shows it (document.js). */
-  whole(id) {
+  /** A conversation as its page shows it (document.js). `there`: whether it is still wanted once its turn has come. */
+  whole(id, there = () => true) {
     const owner = this.#owner
     return this.#own(() =>
       this.#oneText(async () => {
         const how = { owner, ceiling: CEILING.text }
         const space = this.#spaces.get(spaceOf(id))
         const conv = space?.convs.get(id)
-        if (!conv) throw new ChatError('notFound', 'It is not in the list.')
+        if (!conv || !there()) throw new ChatError('notFound', 'It is not in the list.')
         const of = id === space.id ? { space: id } : { thread: id }
         const answer = await this.#ask('messages', { ...of, size: WHOLE, deleted: true }, how)
         if (!Array.isArray(answer?.messages ?? [])) throw new ChatError('bad', 'Google’s answer is no list.')
@@ -474,7 +480,7 @@ export class Source {
     this.#names.clear()
     this.#at = null
     this.#capped = this.#filling = this.#unkept = this.#anew = false
-    this.#failed = this.#due = this.#looks = this.#allAt = 0
+    this.#failed = this.#due = this.#looks = this.#allAt = this.#textsAt = 0
     if (!this.#pace.held()) this.#trouble = null
     this.#feed.set([])
     // In the storage too, whatever comes next.
@@ -509,6 +515,7 @@ export class Source {
     if (left > 0 && head.minute.units > 0) this.#pace.before(Math.min(head.minute.units, CEILING.mark), left)
     this.#names.take(head.names)
     this.#at = typeof head.at === 'string' ? head.at : null
+    this.#textsAt = Number(head.texts) || 0
     for (const s of entries.filter(isKept)) this.#spaces.set(s.id, { ...s, convs: new Map(s.convs.map((c) => [c.id, c])) })
     this.#show()
     this.#unkept = false
@@ -539,7 +546,8 @@ export class Source {
     const mine = (this.#looking = new AbortController())
     const now = time.steady()
     const anew = this.#anew
-    const all = anew || this.#looks === 0 || this.#looks >= ALL_EVERY || now - this.#allAt >= ALL_MS
+    const texts = anew || !(Math.abs(time.now() - this.#textsAt) < TEXTS_MS)
+    const all = texts || this.#looks === 0 || this.#looks >= ALL_EVERY || now - this.#allAt >= ALL_MS
     const here = () => {
       if (mine.signal.aborted) throw cancelled()
     }
@@ -549,9 +557,9 @@ export class Source {
     try {
       // Whose messages are the person's own has to be known first.
       if (!account.user) {
-        await this.#own(() => account.check())
+        const why = await this.#own(() => account.check())
         here()
-        if (!account.user) throw new ChatError('nobody', 'Nobody said who the person is.')
+        if (!account.user) throw why ?? new ChatError('nobody', 'Nobody said who the person is.')
       }
       let shown = time.steady()
       await poll({
@@ -564,6 +572,7 @@ export class Source {
         me: account.user,
         all,
         anew,
+        texts,
         names: this.#names,
         box: {
           get: (id) => this.#spaces.get(id),
@@ -600,6 +609,8 @@ export class Source {
       this.#filling = false
       this.#looks = all ? 1 : this.#looks + 1
       if (all) this.#allAt = now
+      if (texts) this.#textsAt = time.now()
+      this.#o.chats?.looked()
       const every = Math.min(this.#settings.every, this.#pace.held() || Infinity)
       this.#due = Math.min(this.#due, time.steady() + every)
     } catch (e) {
@@ -642,7 +653,8 @@ export class Source {
   /** How long to leave Google alone after a failure: longer each time, a little different on each computer. */
   #waitAfter(e) {
     if (e?.kind === 'cancelled') return 1000
-    const kind = e?.kind === 'network' || e?.why === 'network' ? 'network' : e?.kind === 'busy' ? 'busy' : 'other'
+    // A store that is locked is soon open again, and nobody says so.
+    const kind = e?.kind === 'network' || e?.why === 'network' || e?.why === 'locked' ? 'network' : e?.kind === 'busy' ? 'busy' : 'other'
     const wait = Math.min(RETRY[kind] * 2 ** Math.min(this.#failed++, 10), RETRY_MAX[kind])
     return wait * (1 + this.#o.random() / 5)
   }
@@ -704,7 +716,7 @@ export class Source {
     const still = () => this.#owner === owner && this.#o.account.owner === owner
     const all = [...this.#spaces.values()]
     const people = new Set(all.flatMap((s) => [...s.people, ...[...s.convs.values()].map((c) => c.last.user)]))
-    const head = { owner, list: this.#feed.list, names: this.#names.kept(people), at: this.#at, filling: this.#filling, minute: this.#minute() }
+    const head = { owner, list: this.#feed.list, names: this.#names.kept(people), at: this.#at, texts: this.#textsAt, filling: this.#filling, minute: this.#minute() }
     const entries = all.map(({ wrote: _, convs, ...s }) => ({ ...s, convs: [...convs.values()] }))
     if (!(await this.#keep.save(head, entries, still)) && still()) this.#unkept = true
   }

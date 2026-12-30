@@ -40,7 +40,7 @@ async function started(kept: Record<string, string> = {}, before: { marks?: Map<
   const views: { options: Record<string, unknown>; placement: number; title?: string; meta?: string | null; closed?: boolean }[] = before.views ?? []
   /** What is said of a view after it was opened. */
   const says = (v: (typeof views)[number]) => ({ setTitle: (t: string) => ((v.title = t), Promise.resolve()), setMeta: (m: string | null) => ((v.meta = m), Promise.resolve()) })
-  const buttons: { label: string; busy: boolean; view: number }[] = []
+  const buttons: { label: string; busy: boolean; disabled: boolean; view: number }[] = []
   const links: { url: string; client: unknown }[] = []
   let refuseAgent = false
   const events: { project: string; event: string; data: { state?: { state: string } } }[] = []
@@ -80,8 +80,8 @@ async function started(kept: Record<string, string> = {}, before: { marks?: Map<
     links: { open: (url: string, { client }: { client: unknown }) => (links.push({ url, client }), Promise.resolve()) },
     actions: {
       on: (id: string, h: Handler) => ((on[`action ${id}`] = h), reg),
-      update: (id: string, { target, label, busy }: { target: { view: number }; label: string; busy: boolean }) => {
-        if (id === 'read') buttons.push({ label, busy, view: target.view })
+      update: (id: string, { target, label, busy, disabled }: { target: { view: number }; label: string; busy: boolean; disabled: boolean }) => {
+        if (id === 'read') buttons.push({ label, busy, disabled, view: target.view })
         return Promise.resolve()
       },
     },
@@ -233,7 +233,8 @@ Deno.test('open: one view for a conversation, with the agent asked for or the pe
   assertEquals(await p.call('open', { id: 'spaces/DMdana', where: 'overlay', agent: 'claude' }), null)
   const [{ options, meta }] = p.views as [(typeof p.views)[number]]
   const { params, ...rest } = options as { params: { chat: string; account: string } }
-  assertEquals(rest, { view: 'chat', host: 'overlay', key: 'spaces/DMdana', title: 'Dana Wells', focus: 'take', sendTo: { newTab: { agent: 'claude' } } })
+  const key = `${params.account}:spaces/DMdana`
+  assertEquals(rest, { view: 'chat', host: 'overlay', key, title: 'Dana Wells', focus: 'take', sendTo: { newTab: { agent: 'claude' } } })
   assertEquals([params.chat, typeof params.account, meta], ['spaces/DMdana', 'string', undefined])
 
   // deno-lint-ignore no-explicit-any -- what a page is told
@@ -243,10 +244,14 @@ Deno.test('open: one view for a conversation, with the agent asked for or the pe
   let head = p.chat({ do: 'hello', chat: params.chat, account: params.account }, page)
   await until('the conversation is there', () => (head = told.findLast((m) => m.head)?.head ?? head).state === 'ready')
   assertEquals([head.title, head.messages.length], ['Dana Wells', 5])
+  // Nothing can be marked before the page has said what it has drawn.
+  await p.press('read', 1)
+  assertEquals([p.buttons.at(-1)?.disabled, p.views[0]!.closed], [true, undefined])
+  p.chat({ do: 'saw', chat: params.chat, upTo: head.upTo }, page)
   for (const m of [null, 7, { do: 'body' }, { do: 'hello', chat: '../x' }, { do: 'delete', chat: 'spaces/DMdana' }]) assertEquals(p.chat(m, page) ?? null, null)
-  assertEquals((await p.text('spaces/DMdana')).startsWith('A conversation in Google Chat, the oldest message first: Dana Wells'), true)
+  assertEquals((await p.text(key)).startsWith('A conversation in Google Chat, the oldest message first: Dana Wells'), true)
 
-  assertEquals(p.buttons.at(-1), { label: 'Mark read', busy: false, view: 1 })
+  assertEquals(p.buttons.at(-1), { label: 'Mark read', busy: false, disabled: false, view: 1 })
   await p.press('web', 1)
   assertEquals(p.links, [{ url: 'https://chat.google.com/dm/DMdana?cls=11&authuser=sam%40harbor.example', client: 7 }])
   await p.press('web', 99)
@@ -259,6 +264,10 @@ Deno.test('open: one view for a conversation, with the agent asked for or the pe
   p.noAgent()
   await p.call('open', { id: 'spaces/DMdana', where: 'tab', agent: 'nobody' })
   assertEquals([p.views.length, p.views[1]!.options.host, p.views[1]!.options.sendTo], [2, 'tab', undefined])
+  const tab = { ...page, instance: 'i2', placement: 2 }
+  p.pages([tab])
+  const shown = p.chat({ do: 'hello', chat: params.chat, account: params.account }, tab)
+  p.chat({ do: 'saw', chat: params.chat, upTo: shown.upTo }, tab)
   await p.press('read', 2)
   await p.press('read', 2)
   assertEquals([p.buttons.at(-1)?.label, p.views[1]!.closed], ['Mark unread', undefined])
@@ -290,7 +299,7 @@ Deno.test('a stop right after another account signed in: at the next start the t
   const p = await started(account('O-1'), { marks })
   await until('it is known whose they are', () => [...marks.values()].includes('O-1'))
   await plugin.deactivate?.()
-  const tab = () => ({ options: { key: 'spaces/DMdana', host: 'tab' }, placement: 1, title: 'Dana Wells', meta: 'x' })
+  const tab = () => ({ options: { key: 'O-1:spaces/DMdana', host: 'tab' }, placement: 1, title: 'Dana Wells', meta: 'x' })
   const same = await started(account('O-1'), { marks, views: [tab()] })
   await until('it runs', async () => (await listed(same)).total === ALL.length)
   assertEquals(same.views[0]!.title, 'Dana Wells')

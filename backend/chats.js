@@ -1,6 +1,8 @@
 // The opened conversations: what their pages show and what an agent gets, for each one once however many windows show it.
 //
-// - Its messages are read when it is opened, and again when a look finds something new in it, or the person asks. They are in memory
+// - Each belongs to the account it was opened with: opened by another one the same conversation is another (`keyOf`).
+// - Its messages are read when it is opened, again when a look finds something new in it, and with each look while a page shows them,
+//   for one that was edited or deleted moves nothing in the list. They are in memory
 //   alone, while a page shows them and for some minutes after, so that opening it again or moving it costs nothing. None is ever kept.
 // - What is shown stays shown when it can no longer be read, and the page says why. But for one thing: the messages of an account that
 //   was signed out, or of another one, are gone here at once.
@@ -10,6 +12,7 @@ import { itemText } from './document.js'
 import { spaceOf } from './ids.js'
 import { MINUTE } from './limit.js'
 import { loadPictures } from './pictures.js'
+import { byTime, nanos } from './stamp.js'
 import { say } from './words.js'
 
 const KEEP_MS = 10 * MINUTE
@@ -21,8 +24,8 @@ const AGAIN_MS = MINUTE
 
 const GONE = {
   why: 'gone',
-  title: 'This conversation is no longer in Google Chat',
-  text: 'It was deleted somewhere else, or you are no longer in it.',
+  title: 'This conversation is no longer in the list',
+  text: 'It was deleted in Google Chat, you are no longer in it, or nothing new came for 30 days.',
 }
 const NOT_IN = {
   signedOut: { why: 'signedOut', title: 'Google Chat is signed out', text: 'Sign in again in Settings › Plugins › Google Chat. Then open this conversation from Inbox once more.' },
@@ -35,10 +38,14 @@ const KEPT = {
   unread: 'Marked unread here. Google Chat still shows it read: marking it there would make later messages of the space unread too.',
 }
 
+/** What a view of a conversation is opened under, at most 200 characters: whose it is, and its id. */
+export const keyOf = (owner, id) => `${owner ?? ''}:${id}`
+export const fromKey = (key) => ({ owner: key.slice(0, key.indexOf(':')) || null, id: key.slice(key.indexOf(':') + 1) })
+
 export class Chats {
-  /** By id: { id, owner, doc, trouble, failedAt, loading, stale, read, kept, marking, unmarked, pictures, over, usedAt }. */
+  /** By `keyOf`: { id, owner, doc, trouble, failedAt, loading, stale, read, kept, marking, unmarked, pictures, over, usedAt }. */
   #open = new Map()
-  /** The pages, by instance: { id, page }. */
+  /** The pages, by instance: { key, page, saw }, `saw`: up to when the page has drawn it. */
   #pages = new Map()
   #sweeping
   #o
@@ -47,8 +54,8 @@ export class Chats {
    * @param {{ account: import('./account.js').Account, source: () => import('./source.js').Source, time: import('./limit.js').Time,
    *   put: (bytes: Uint8Array, type: string) => Promise<any>,
    *   label: (placement: number, state: { read: boolean, busy: boolean, off: boolean, web: boolean }) => void }} o
-   *   `label` is for the buttons in the view's header; `off`: it is not of the account there is, so neither can do its work; `web`:
-   *   Google said where it is
+   *   `label` is for the buttons in the view's header; `off`: it cannot be marked, for it is not of the account there is, or nothing of
+   *   it was shown yet that could be read; `web`: Google said where it is
    */
   constructor(o) {
     this.#o = o
@@ -64,7 +71,9 @@ export class Chats {
 
   /** A page is there, for the conversation and the account its view was opened with. Answers what it shows. */
   hello(page, id, owner) {
-    this.#pages.set(page.instance, { id, page })
+    const key = keyOf(owner, id)
+    const had = this.#pages.get(page.instance)
+    this.#pages.set(page.instance, { key, page, saw: had?.key === key ? had.saw : '' })
     const e = this.#entry(id, owner)
     if ((!e.doc && !e.trouble) || e.stale) void this.#load(e)
     else void this.#pictures(e)
@@ -72,9 +81,18 @@ export class Chats {
     return this.#head(e)
   }
 
+  /** The page has drawn all there is up to then. */
+  saw(page, upTo) {
+    const p = this.#pages.get(page.instance)
+    if (!p || p.saw === upTo || !nanos(upTo)) return
+    p.saw = upTo
+    const e = this.#open.get(p.key)
+    if (e) this.#label(e)
+  }
+
   /** The person asks for another try. */
-  again(id) {
-    const e = this.#open.get(id)
+  again(id, owner = this.#o.account.owner) {
+    const e = this.#open.get(keyOf(owner, id))
     if (!e) return
     for (const p of e.pictures.values()) delete p.failed
     void this.#load(e)
@@ -88,8 +106,8 @@ export class Chats {
   }
 
   /** What an agent gets with the person's notes. */
-  async text(id) {
-    const e = this.#open.get(id) ?? this.#entry(id, this.#o.account.owner)
+  async text(id, owner = this.#o.account.owner) {
+    const e = this.#open.get(keyOf(owner, id)) ?? this.#entry(id, owner)
     if (this.#notIn(e)) throw new Error(this.#notIn(e).title)
     if (!e.doc) await this.#load(e)
     if (!e.doc || this.#notIn(e)) throw new Error(e.trouble?.title ?? 'The conversation could not be read.')
@@ -97,17 +115,22 @@ export class Chats {
   }
 
   /**
-   * Marks it the other way, and as read only up to the newest message on the page. Answers what it is now, or null when Google did not
+   * @param {string} id @param {string | null} [owner] @param {number} [placement] @returns {Promise<boolean | null>}
+   *
+   * Marks it the other way, and as read only up to the newest message its page has drawn: the list, or what is on its way to the page, may
+   * have a newer one. `placement`: the view the button was pressed in. Answers what it is now, or null when Google did not
    * do it, which its page then says.
    */
-  async mark(id) {
-    const e = this.#open.get(id)
+  async mark(id, owner = this.#o.account.owner, placement) {
+    const e = this.#open.get(keyOf(owner, id))
     if (!e || e.marking || this.#notIn(e)) return null
     const read = !this.#isRead(e)
+    const upTo = read ? this.#sawIn(e, placement) : undefined
+    if (read && !upTo) return null
     e.marking = true
     e.unmarked = null
     this.#label(e)
-    const refused = await this.#o.source().mark(id, read, read ? e.doc?.upTo || undefined : undefined)
+    const refused = await this.#o.source().mark(id, read, upTo)
     e.marking = false
     if (refused) e.unmarked = { why: 'unmarked', title: `It is not marked ${read ? 'read' : 'unread'}`, text: `${refused.text} Press Mark ${read ? 'read' : 'unread'} to try once more.` }
     this.#follow(e)
@@ -117,8 +140,8 @@ export class Chats {
   }
 
   /** Where Google Chat has it, '' when nobody knows. */
-  address(id) {
-    const e = this.#open.get(id)
+  address(id, owner = this.#o.account.owner) {
+    const e = this.#open.get(keyOf(owner, id))
     return e && !this.#notIn(e) ? (this.#o.source().item(id)?.uri ?? e.doc?.uri ?? '') : ''
   }
 
@@ -127,9 +150,10 @@ export class Chats {
   /** A look has read a space. */
   seen(space) {
     for (const e of this.#open.values()) {
-      if (spaceOf(e.id) !== space.id || !e.doc || this.#notIn(e)) continue
+      if (spaceOf(e.id) !== space.id || !(e.doc || e.loading) || this.#notIn(e)) continue
       const item = this.#o.source().item(e.id)
-      if (!item || (e.id === space.id ? item.active === e.active : item.rev === e.doc.rev)) continue
+      // While it is read nobody knows whether the answer has it already.
+      if (!item || (e.loading || e.id === space.id ? item.active === e.active : item.rev === e.doc.rev)) continue
       e.stale = true
       if (this.#pagesOf(e).length) void this.#load(e)
     }
@@ -143,6 +167,12 @@ export class Chats {
       this.#label(e)
       if (e.trouble?.again && this.#pagesOf(e).length && this.#o.time.steady() - e.failedAt >= AGAIN_MS) void this.#load(e)
     }
+  }
+
+  /** A look went well: what a page shows is read again too, unless it just was. It may have left the list. */
+  looked() {
+    const now = this.#o.time.steady()
+    for (const e of this.#open.values()) if (e.doc && now - e.readAt >= AGAIN_MS && !this.#notIn(e) && this.#pagesOf(e).length) void this.#load(e)
   }
 
   accountChanged() {
@@ -161,16 +191,11 @@ export class Chats {
   // Inside
 
   #entry(id, owner) {
-    let e = this.#open.get(id)
-    // Opened for one account, and opened again for another.
-    if (e && owner && e.owner !== owner && owner === this.#o.account.owner) {
-      e.over.abort()
-      this.#open.delete(id)
-      e = undefined
-    }
+    const key = keyOf(owner, id)
+    let e = this.#open.get(key)
     if (!e) {
-      e = { id, owner, doc: null, trouble: null, failedAt: 0, loading: null, stale: false, pictures: new Map(), over: new AbortController() }
-      this.#open.set(id, e)
+      e = { key, id, owner, doc: null, trouble: null, readAt: 0, failedAt: 0, loading: null, stale: false, pictures: new Map(), over: new AbortController() }
+      this.#open.set(key, e)
       if (!this.#notIn(e)) this.#follow(e)
     }
     e.usedAt = this.#o.time.steady()
@@ -208,10 +233,10 @@ export class Chats {
     const { signal } = e.over
     try {
       if (this.#notIn(e)) return
-      const active = this.#o.source().item(e.id)?.active
+      e.active = this.#o.source().item(e.id)?.active
       const doc = await this.#o.source().whole(e.id)
       if (signal.aborted) return
-      if (doc.messages.length) Object.assign(e, { doc, active, trouble: null })
+      if (doc.messages.length) Object.assign(e, { doc, readAt: this.#o.time.steady(), trouble: null })
       else e.trouble = GONE
     } catch (err) {
       if (signal.aborted) return
@@ -273,6 +298,7 @@ export class Chats {
       state: 'ready',
       notice: e.trouble === GONE ? { ...GONE, text: `${GONE.text} Below is what it said when it was last read.` } : notice,
       kept: KEPT[e.kept] ?? '',
+      upTo: e.doc.upTo,
       title,
       place,
       gap,
@@ -289,7 +315,13 @@ export class Chats {
   }
 
   #pagesOf(e) {
-    return [...this.#pages.values()].filter((p) => p.id === e.id)
+    return [...this.#pages.values()].filter((p) => p.key === e.key)
+  }
+
+  /** Up to when it was drawn in a view, '' for nothing yet. Of several windows the one that is behind counts. */
+  #sawIn(e, placement) {
+    const all = this.#pagesOf(e).filter((p) => p.saw && (placement === undefined || p.page.placement === placement))
+    return all.map((p) => p.saw).sort(byTime)[0] ?? ''
   }
 
   #post(e, message) {
@@ -301,20 +333,21 @@ export class Chats {
   }
 
   #label(e) {
-    const state = { read: this.#isRead(e), busy: Boolean(e.marking), off: Boolean(this.#notIn(e)), web: Boolean(this.address(e.id)) }
-    for (const { page } of this.#pagesOf(e)) this.#o.label(page.placement, state)
+    const read = this.#isRead(e)
+    const state = { read, busy: Boolean(e.marking), web: Boolean(this.address(e.id, e.owner)) }
+    for (const { page } of this.#pagesOf(e)) this.#o.label(page.placement, { ...state, off: Boolean(this.#notIn(e)) || (!read && !this.#sawIn(e, page.placement)) })
   }
 
   /** Lets go of what no page shows: after some minutes, or when there are more than a few. */
   #sweep() {
     const now = this.#o.time.steady()
-    const shown = new Set([...this.#pages.values()].map((p) => p.id))
-    const idle = [...this.#open.values()].filter((e) => !shown.has(e.id)).sort((a, b) => b.usedAt - a.usedAt)
-    for (const e of this.#open.values()) if (shown.has(e.id)) e.usedAt = now
+    const shown = new Set([...this.#pages.values()].map((p) => p.key))
+    const idle = [...this.#open.values()].filter((e) => !shown.has(e.key)).sort((a, b) => b.usedAt - a.usedAt)
+    for (const e of this.#open.values()) if (shown.has(e.key)) e.usedAt = now
     for (const [i, e] of idle.entries()) {
       if (i < KEEP && now - e.usedAt < KEEP_MS) continue
       e.over.abort()
-      this.#open.delete(e.id)
+      this.#open.delete(e.key)
     }
     if (!this.#open.size || this.#sweeping) return
     this.#sweeping = this.#o.time.after(KEEP_MS, () => {

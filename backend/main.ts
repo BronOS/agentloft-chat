@@ -5,7 +5,7 @@
 import { AgentloftError, definePlugin } from 'agentloft:plugin'
 import type { ActionTarget, BlobRef, Ctx, ErrorCode, From, Json, PlacementId, ProjectId, ViewHandle, ViewHost, ViewInstance } from 'agentloft:plugin'
 import { Account } from './account.js'
-import { Chats } from './chats.js'
+import { Chats, fromKey, keyOf } from './chats.js'
 import { cut } from './clean.js'
 import { isId } from './ids.js'
 import { Time } from './limit.js'
@@ -46,7 +46,7 @@ export default definePlugin({
         const target = { view: placement as PlacementId }
         // Its view may be closed by now.
         ctx.actions.update('read', { target, label: read ? 'Mark unread' : 'Mark read', busy, disabled: off }).catch(() => {})
-        ctx.actions.update('web', { target, disabled: off || !web }).catch(() => {})
+        ctx.actions.update('web', { target, disabled: !web }).catch(() => {})
       },
     })
     const source: Source = new Source({
@@ -119,7 +119,8 @@ export default definePlugin({
       const options = {
         view: CHAT,
         host: where as ViewHost,
-        key: id,
+        // By account: a view of an earlier one stays what it was.
+        key: keyOf(account.owner, id),
         title: cut(item.title, 80),
         params: { chat: id, account: account.owner ?? null },
         focus: 'take' as const,
@@ -151,23 +152,27 @@ export default definePlugin({
       const { chat } = m
       if (!isId(chat)) return null
       if (m.do === 'hello') return chats.hello(page, chat, m.account) as Json
-      if (m.do === 'again') chats.again(chat as string)
+      if (m.do === 'again') chats.again(chat as string, m.account)
+      if (m.do === 'saw' && typeof m.upTo === 'string') chats.saw(page, m.upTo)
       return null
     })
     ctx.views.onItemText(CHAT, ({ key, from }) => {
       owners(from)
-      return chats.text(key)
+      const { id, owner } = fromKey(key)
+      return chats.text(id, owner)
     })
     ctx.actions.on('read', async (target, from) => {
       const view = await viewAt(target, from)
       if (!view?.key) return
-      const read = await chats.mark(view.key)
+      const { id, owner } = fromKey(view.key)
+      const read = await chats.mark(id, owner, view.placement)
       // Read is done with, as in the list. In a tab it stays: there the person closes what they are done with.
       if (read && view.host === 'overlay') await view.close()
     })
     ctx.actions.on('web', async (target, from) => {
       const view = await viewAt(target, from)
-      const address = view?.key ? chats.address(view.key) : ''
+      const of = view?.key ? fromKey(view.key) : null
+      const address = of ? chats.address(of.id, of.owner) : ''
       if (!address || from.client === undefined) return
       const at = new URL(address)
       // Which of the accounts in the browser is meant, only its address says.

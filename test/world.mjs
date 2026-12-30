@@ -68,6 +68,8 @@ export function world({ google = new Chat(), values = {}, store = new Store(), k
   const r = rig({ kept })
   const w = {
     r,
+    /** Google's token for this world: a new sign-in is given it. */
+    accessToken: `AT-${token}`,
     google,
     store,
     clock,
@@ -117,10 +119,16 @@ export function world({ google = new Chat(), values = {}, store = new Store(), k
     label: (placement, state) => void w.labels.set(placement, state),
   })
   /** A window that shows a conversation, with what it was told. */
-  w.page = (id, { instance = `i${++count}`, placement = instance } = {}) => {
-    const page = { instance, placement, told: [], post: async (m) => void page.told.push(JSON.parse(JSON.stringify(m))) }
+  w.page = (id, { instance = `i${++count}`, placement = instance, owner = r.account.owner } = {}) => {
+    const page = { instance, placement, told: [], draws: true, post: async (m) => (page.told.push(JSON.parse(JSON.stringify(m))), page.drew(m.head)) }
+    // As views/chat/chat.js: what is on it is said, a little later.
+    page.drew = async (head) => {
+      await null
+      if (page.draws && head?.state === 'ready') w.chats.saw(page, head.upTo)
+    }
     page.head = () => page.told.findLast((m) => m.head)?.head ?? page.first
-    page.first = JSON.parse(JSON.stringify(w.chats.hello(page, id, r.account.owner)))
+    page.first = JSON.parse(JSON.stringify(w.chats.hello(page, id, owner)))
+    void page.drew(page.first)
     return page
   }
   w.source = new Source({

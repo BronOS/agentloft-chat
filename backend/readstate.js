@@ -17,7 +17,7 @@ export class Marks {
 
   /**
    * @param {{ send: (id: string, read: boolean, upTo?: string) => Promise<void>, done: (id: string, read: boolean) => void,
-   *   changed: () => void }} o `send` marks at Google; `done` is told what Google took, before `changed`
+   *   changed: (id: string) => void }} o `send` marks at Google; `done` is told what Google took, before `changed`
    */
   constructor(o) {
     this.#o = o
@@ -43,7 +43,7 @@ export class Marks {
     const open = this.#open.get(id) ?? { left: [], line: Promise.resolve() }
     this.#open.set(id, open)
     open.left.push(mine)
-    this.#o.changed()
+    this.#o.changed(id)
     const sent = open.line.then(() => {
       if (this.#open.get(id) !== open) throw new ChatError('cancelled', 'The account changed meanwhile.')
       return this.#o.send(id, read, upTo)
@@ -59,7 +59,7 @@ export class Marks {
         open.left.splice(open.left.indexOf(mine), 1)
         if (!open.left.length) this.#open.delete(id)
         if (ok) this.#o.done(id, read)
-        this.#o.changed()
+        this.#o.changed(id)
       }
     }
   }

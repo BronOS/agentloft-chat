@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Chat, json, no } from '../testkit/google/chat.js'
+import { ID } from './rig.mjs'
 import { DAY, gate, MINUTE, START, world } from './world.mjs'
 
 const limit = { timeout: 20_000 }
@@ -329,4 +330,193 @@ test('another account: nothing of the first one is left, here or in the storage'
   assert.deepEqual([ids(w), w.reader.state.state], [[], 'signedOut'])
   assert.ok(![...w.store.data.values()].some((v) => /secret plan|Dana/.test(v)))
   assert.deepEqual(w.warned, [])
+})
+
+test('two marks of one conversation that both fail: it is what Google says, not what the first one said', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: DANA, ago: 5, text: 'hi' }] })
+  const w = await from(g)
+  const hold = gate()
+  w.before = async ({ name }) => (name === 'setSpaceRead' ? hold.then(() => no(500, '')) : undefined)
+  const both = [mark(w, true, 'DM'), mark(w, false, 'DM')]
+  await w.settle()
+  hold.open()
+  const [a] = await Promise.all(both)
+  await w.settle()
+  assert.deepEqual([a.refused.length, item(w, 'DM').read, g.unread('DM').length], [1, false, 1])
+  // And the other way round, of one that is read.
+  g.read('DM', 0)
+  await w.pass(3 * MINUTE)
+  assert.equal(item(w, 'DM').read, true)
+  const two = [mark(w, false, 'DM'), mark(w, true, 'DM')]
+  await Promise.all(two)
+  await w.settle()
+  assert.equal(item(w, 'DM').read, true)
+})
+
+test('the list of spaces knows of a message before the messages do: it is asked for again, though nothing else moves', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 0, messages: [{ from: DANA, ago: 5, text: 'old' }] })
+  const w = await from(g)
+  g.say('DM', { from: DANA, ago: 0, text: 'new' })
+  let late = true
+  w.after = async ({ name, answer }) => {
+    if (name !== 'messages' || !late) return undefined
+    const { messages } = await answer.json()
+    return json(200, { messages: messages.filter((m) => m.text !== 'new') })
+  }
+  await w.pass(2 * MINUTE + 1_000)
+  assert.equal(item(w, 'DM').preview, 'old')
+  late = false
+  await w.pass(2 * MINUTE + 1_000)
+  assert.deepEqual([item(w, 'DM').preview, item(w, 'DM').read], ['new', false])
+  // One that never comes, as after a deletion, is not asked for for ever.
+  late = true
+  g.say('DM', { from: DANA, ago: 0, text: 'new' })
+  await w.pass(12 * MINUTE)
+  const n = w.count('messages')
+  g.read('DM', 0)
+  await w.pass(6 * MINUTE)
+  assert.ok(w.count('messages') - n <= 1, String(w.count('messages') - n))
+})
+
+test('what was deleted or edited leaves the list: soon while it is unread, and in hours when it is read, over a restart too', limit, async () => {
+  const g = google()
+  for (const [id, read] of [['UN', 60], ['RE', 0]]) g.space({ id, type: 'DIRECT_MESSAGE', read, messages: [{ id: 'a', from: DANA, ago: 9, text: 'first' }, { id: 'b', from: DANA, ago: 5, text: 'the password' }] })
+  g.space({ id: 'OPS', title: 'Backend', read: 0, messages: [{ id: 't', from: MAREK, ago: 5, text: 'a thread' }, { id: 'u', from: MAREK, ago: 4, text: 'another' }] })
+  let w = await from(g)
+  g.edit('UN', 'b.b', null)
+  g.edit('RE', 'b.b', null)
+  g.edit('OPS', 't.t', null)
+  await w.pass(30 * MINUTE)
+  assert.deepEqual([item(w, 'UN').preview, item(w, 'RE').preview], ['first', 'the password'])
+  w = await w.again()
+  await w.begin()
+  await w.pass(6 * 60 * MINUTE)
+  assert.deepEqual([item(w, 'RE').preview, ids(w)], ['first', ['OPS/threads/u', 'RE', 'UN']])
+  await w.pass(MINUTE)
+  assert.ok(![...w.store.data.values()].some((v) => v.includes('the password')))
+})
+
+test('calls that nobody answers end the look in a minute or two, however many threads and spaces wait', limit, async () => {
+  const slow = async (w, which) => {
+    w.before = async (call) => {
+      if (!which(call)) return undefined
+      await new Promise((go) => w.clock.after(20_000, go))
+      throw new TypeError('no answer')
+    }
+    w.asked.length = 0
+    const start = w.clock.run
+    while (w.reader.state.state === 'ok' && w.clock.run - start < 60 * MINUTE) await w.pass(5_000)
+    return (w.clock.run - start) / 1000
+  }
+  const g = google()
+  for (let s = 0; s < 40; s++) {
+    const messages = []
+    for (let i = 0; i < 30; i++) messages.push({ id: `t${i}`, from: MAREK, ago: 100 - i, text: `${i}` }, { from: 'users/9', named: false, ago: 40 - i, text: 'answer', thread: `t${i}` })
+    g.space({ id: `S${s}`, title: `S${s}`, read: 60, messages })
+  }
+  for (const [name, which] of [['threads', (c) => c.name === 'threadRead'], ['all', () => true], ['every other space', (c) => c.name === 'messages' && Number(c.id.slice(8)) % 2 === 0]]) {
+    const w = world({ google: g })
+    void w.begin()
+    await w.settle()
+    const took = await slow(w, which)
+    assert.ok(took <= 200, `${name}: ${took} s`)
+    assert.equal(w.reader.state.why, 'network', name)
+    await w.source.stop()
+  }
+  // Names alone cost one wait for each that reads, and then none.
+  const w = world({ google: g })
+  w.before = async ({ name }) => {
+    if (name !== 'people') return undefined
+    await new Promise((go) => w.clock.after(20_000, go))
+    throw new TypeError('no answer')
+  }
+  void w.begin()
+  await w.pass(3 * MINUTE)
+  assert.ok(w.count('people') <= 4, String(w.count('people')))
+  assert.equal(w.reader.state.state, 'ok')
+})
+
+test('a limit of Google’s is said as that, whichever call hears of it', limit, async () => {
+  for (const which of ['spaces', 'mentions', 'spaceRead', 'messages', 'threadRead', 'people', 'me', 'own']) {
+    const g = google()
+    g.space({ id: 'OPS', title: 'Backend', read: 60, messages: [{ id: 'a', from: 'users/9', named: false, ago: 5, text: 'x' }, { from: MAREK, ago: 4, text: 'y', thread: 'a' }] })
+    const w = world({ google: g, kept: { clientId: ID, grant: 'G-1', email: 'sam@harbor.example', owner: 'O-0', ...(['me', 'own'].includes(which) ? {} : { user: 'users/1' }) } })
+    w.before = async ({ name }) => (name === which ? no(429, 'RATE_LIMIT_EXCEEDED', 'x', { 'retry-after': '600' }) : undefined)
+    await w.begin()
+    assert.deepEqual([w.reader.state.state, w.reader.state.why, w.r.status().state], ['error', 'wait', 'signedIn'], which)
+    const n = w.asked.length
+    await w.pass(9 * MINUTE)
+    assert.equal(w.asked.length, n, which)
+  }
+})
+
+test('a secret store that is locked at the start or later: once it is open the list goes on by itself', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', messages: [{ from: DANA, ago: 5, text: 'hi' }] })
+  const w = world({ google: g })
+  w.r.locked = true
+  await w.begin()
+  assert.deepEqual([w.reader.state.state, w.reader.state.why, ids(w)], ['error', 'locked', []])
+  w.r.wake()
+  await w.settle()
+  assert.equal(w.reader.state.why, 'locked')
+  w.r.locked = false
+  w.r.wake()
+  await w.settle()
+  assert.deepEqual([w.reader.state.state, ids(w)], ['ok', ['DM']])
+
+  const { refresh } = w.r
+  w.r.refresh = async () => {
+    throw Object.assign(new Error('x'), { reason: 'locked' })
+  }
+  await w.pass(65 * MINUTE)
+  assert.deepEqual([w.reader.state.state, w.reader.state.why, ids(w)], ['error', 'locked', ['DM']])
+  w.r.refresh = refresh
+  await w.pass(11 * MINUTE)
+  assert.equal(w.reader.state.state, 'ok')
+})
+
+test('texts are fetched one at a time, and one that is switched off while it waits is neither fetched nor given', limit, async () => {
+  const g = google()
+  for (const id of ['A', 'B', 'C']) g.space({ id, type: 'DIRECT_MESSAGE', messages: [{ from: DANA, ago: 5, text: id }] })
+  const w = await from(g)
+  let [now, most] = [0, 0]
+  const holds = []
+  w.after = async ({ name }) => {
+    if (name !== 'messages') return undefined
+    most = Math.max(most, ++now)
+    const hold = gate()
+    holds.push(hold)
+    await hold
+    now--
+    return undefined
+  }
+  const all = ['A', 'B', 'C'].map((i) => w.source.content({ id: `spaces/${i}`, rev: item(w, i).rev }))
+  await w.settle()
+  assert.deepEqual([holds.length, most], [1, 1])
+  holds[0].open()
+  await w.settle()
+  assert.deepEqual([holds.length, most], [2, 1])
+  w.set({ fullText: false })
+  holds[1].open()
+  const got = await Promise.all(all)
+  assert.deepEqual([got.map(Boolean), holds.length], [[true, false, false], 2])
+})
+
+test('a hundred marks, and a first look at many spaces, make the list a few times and not once for each', limit, async () => {
+  const g = google()
+  for (let i = 0; i < 200; i++) g.space({ id: `S${i}`, type: 'DIRECT_MESSAGE', read: 1_000, messages: [{ from: DANA, ago: 5 + i, text: 'x' }] })
+  const w = world({ google: g })
+  let made = 0
+  const { shown } = w.chats
+  w.chats.shown = () => (made++, shown.call(w.chats))
+  await w.begin()
+  assert.deepEqual([w.reader.items.size, made <= 5], [200, true], String(made))
+  made = 0
+  const { done } = await mark(w, true, ...Array.from({ length: 100 }, (_, i) => `S${i}`))
+  assert.equal(done.length, 100)
+  assert.ok(made <= 3, String(made))
+  assert.equal([...w.reader.items.values()].filter((i) => i.read).length, 100)
 })
