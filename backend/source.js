@@ -90,7 +90,7 @@ export class Source {
   #capped = false
   /** Read for the first time, and not to the end yet. */
   #filling = false
-  /** Why no look is made just now, { why, until }: until the next one goes well. */
+  /** Why no look is made just now, until the next one goes well. @type {{ why: string, until: string } | null} */
   #trouble = null
 
   #looks = 0
@@ -110,7 +110,7 @@ export class Source {
    * @param {{ account: import('./account.js').Account, storage: object, emit: (project: string, event: string, data: object) => Promise<void>,
    *   time: import('./limit.js').Time, warn: (what: string) => void, changed: () => void,
    *   refusal: (code: string, message: string, more?: object) => Error, random?: () => number,
-   *   chats?: { holds(id: string): boolean, seen(space: object): void, shown(): void } }} o
+   *   chats?: { seen(space: object): void, shown(): void } }} o
    *   `refusal` makes the errors a caller gets; `changed` is told when `problem` may be another; `chats` are the opened ones
    *   (chats.js): each hears of a look at its space, and that the list may be another
    */
@@ -298,18 +298,19 @@ export class Source {
   // For an opened conversation (chats.js). All of it is asked for the account there is, at the pace of a text.
 
   /**
-   * What the list says of a conversation, with the mark on its way: { title, who, read, kept, rev, active, uri }; undefined when it is not
-   * there. `kept`: a mark that Google does not have, `read`, `unread`, or `refused` for a thread's that it did not take; else null.
+   * What the list says of a conversation, with the mark on its way: { title, place, who, read, kept, rev, active, uri }; undefined when it is not
+   * there. `place`: the space a thread is in, else ''. `kept`: a mark that Google does not have, `read`, `unread`, or `refused` for a thread's that it did not take; else null.
    */
   item(id) {
     const space = this.#spaces.get(spaceOf(id))
     const conv = space?.convs.get(id)
     if (!conv) return undefined
-    const { title, from } = this.#itemOf(space, conv)
+    const { title, from, place } = this.#itemOf(space, conv)
     const who = from?.name ?? ''
     // In Google Chat's own way: a direct message has the name of who it is with.
     return {
       title: space.kind === 'dm' && who ? who : title,
+      place: id !== space.id && place !== title ? place : '',
       who,
       read: this.#marks.of(id, isRead(space, conv)),
       kept: this.#marks.has(id) || !conv.mark ? null : !conv.mark.read ? 'unread' : unreadIn(space, conv).start ? 'read' : 'refused',
@@ -338,8 +339,8 @@ export class Source {
         const met = this.#names.learn([...raws, ...first])
         await this.#names.look(met, (name, args) => this.#ask(name, args, how)).catch(() => {})
         if (this.#owner !== owner) throw cancelled()
-        const { title } = this.item(id) ?? {}
-        return documentOf({ space, conv, raws, first, more, title: title ?? '', me: this.#o.account.user, nameOf: (user) => this.#names.of(user) })
+        const { title, place } = this.item(id) ?? {}
+        return documentOf({ space, conv, raws, first, more, title: title ?? '', place: place ?? '', me: this.#o.account.user, nameOf: (user) => this.#names.of(user) })
       }),
     )
   }

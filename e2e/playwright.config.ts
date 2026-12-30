@@ -10,7 +10,7 @@ export default defineConfig({
   expect: { timeout: 10_000 },
   retries: 0,
   reporter: 'list',
-  use: { trace: 'retain-on-failure' },
+  use: { trace: 'retain-on-failure', actionTimeout: 15_000 },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     // No pictures in WebKit's trace on a Mac: filming the window leaves surfaces behind in WindowServer until it aborts and the login

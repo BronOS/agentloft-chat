@@ -25,22 +25,19 @@ function show(head) {
   if (head.state !== 'ready') {
     // Not to be shown any more, or not there yet.
     $('messages').replaceChildren()
-    $('title').textContent = ''
+    $('title').textContent = $('place').textContent = ''
     $('news').replaceChildren()
     messages.clear()
     first = true
     return
   }
-  const end = atEnd()
   if ($('title').textContent !== head.title) $('title').textContent = head.title
+  $('place').textContent = head.place ? `In ${head.place}` : ''
   const came = write(head)
-  if (first) {
-    first = false
-    toEnd()
-  } else if (came) {
-    if (end) toEnd()
-    else news(came)
-  }
+  if (first) stays = true
+  if (stays) toEnd()
+  else if (came) news(came)
+  first = false
 }
 
 function tell({ state, notice }) {
@@ -174,26 +171,32 @@ function picture(place, { name, ref, width, height, failed }) {
   if (!place || place.dataset.done) return
   if (failed) place.textContent = `${name} could not be shown.`
   if (!ref) return
-  const end = atEnd()
   place.dataset.done = ''
   // Its size is known before its bytes are drawn, so nothing below it moves twice.
   const img = Object.assign(el('img'), { alt: name, title: name, width, height, decoding: 'async', draggable: false, src: view.blobUrl(ref) })
   place.replaceChildren(img)
-  if (end) toEnd()
 }
 
 // ---- the newest one ------------------------------------------------------------------------------------------------------------
 
-const newest = () => $('messages').lastElementChild
 const atEnd = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 60
+/** Whether the page stays at its end while it grows, as pictures come or the view gets another size: until the person scrolls away. */
+let stays = true
+let put = -1
 /** The end of the conversation, or the beginning of its last message when that is higher than the page. */
 function toEnd() {
-  const last = newest()
-  if (!last) return
-  const long = last.offsetHeight > innerHeight - 80
-  if (long) last.scrollIntoView({ block: 'start', behavior: 'instant' })
+  const last = $('messages').lastElementChild
+  if (!last || !innerHeight) return
+  if (last.offsetHeight > innerHeight - 80) last.scrollIntoView({ block: 'start', behavior: 'instant' })
   else scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })
+  put = scrollY
 }
+addEventListener('scroll', () => {
+  stays = atEnd() || Math.abs(scrollY - put) < 2
+  if (atEnd()) $('news').replaceChildren()
+}, { passive: true })
+addEventListener('resize', () => stays && toEnd())
+new ResizeObserver(() => stays && toEnd()).observe($('chat'))
 
 /** One came while the person reads further up. Nothing moves by itself. */
 function news(m) {

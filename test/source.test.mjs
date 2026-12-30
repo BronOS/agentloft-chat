@@ -1,0 +1,332 @@
+// The source over the stand-in Google Chat (testkit/google/chat.js), followed by a reader as Inbox follows it.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Chat, json, no } from '../testkit/google/chat.js'
+import { DAY, gate, MINUTE, START, world } from './world.mjs'
+
+const limit = { timeout: 20_000 }
+const [DANA, MAREK, LENA] = ['users/2', 'users/3', 'users/4']
+const google = () => Object.assign(new Chat(), { people: { [DANA]: 'Dana Wells', [MAREK]: 'Marek Novak', [LENA]: 'Lena Fischer' }, now: () => START })
+const from = async (g, o) => {
+  const w = world({ google: g, ...o })
+  await w.begin()
+  return w
+}
+const ids = (w) => [...w.reader.items.keys()].map((i) => i.replace('spaces/', '')).sort()
+const item = (w, id) => w.item(`spaces/${id}`)
+const mark = (w, read, ...list) => {
+  const done = w.source.setRead({ ids: list.map((i) => `spaces/${i}`), read })
+  return w.settle().then(() => done)
+}
+
+test('conversations: a direct message, a group chat, a space without threads, and each thread of one that has them', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: DANA, ago: 90, text: 'old' }, { from: DANA, ago: 5, text: 'call me?' }, { from: DANA, ago: 4, text: 'please', thread: 'x1', reply: true }] })
+  g.space({ id: 'GR', type: 'GROUP_CHAT', read: 1, messages: [{ from: MAREK, ago: 30, text: 'lunch?' }, { from: LENA, ago: 20, text: 'yes' }] })
+  g.space({ id: 'FLAT', title: 'Alerts', threaded: false, messages: [{ from: 'users/9', app: 'Build Bot', ago: 8, text: 'failed' }] })
+  g.space({ id: 'OPS', title: 'Backend', read: 40, seen: { a: 15 }, messages: [
+    { id: 'a', from: MAREK, ago: 50, text: 'staging is *down*' },
+    { from: 'me', ago: 20, text: 'looking', thread: 'a' },
+    { id: 'r', from: MAREK, ago: 10, text: 'it is back', thread: 'a' },
+    { id: 'b', from: LENA, ago: 30, text: '<users/1> a review?', mentions: ['me'] },
+    { id: 'c', from: LENA, ago: 45, text: '<users/all> hello all', mentions: ['all'] },
+    { id: 'mine', from: 'me', ago: 3, text: 'only mine' },
+  ] })
+  g.space({ id: 'EMPTY', title: 'Nothing here' })
+  const w = await from(g)
+  assert.deepEqual([w.reader.state.state, w.reader.state.text], ['ok', ''])
+  assert.deepEqual(ids(w), ['DM', 'FLAT', 'GR', 'OPS/threads/a', 'OPS/threads/b', 'OPS/threads/c'])
+  const { rev, time, ...dm } = item(w, 'DM')
+  assert.deepEqual(dm, { id: 'spaces/DM', title: 'Direct message', read: false, preview: 'please', from: { name: 'Dana Wells' }, to: 'direct', place: 'Direct message' })
+  assert.deepEqual([time, typeof rev], ['2026-12-28T11:56:00.000Z', 'string'])
+  const gr = item(w, 'GR')
+  assert.deepEqual([gr.title, gr.read, gr.to, gr.place, gr.from.name], ['Lena Fischer, Marek Novak', true, 'group', 'Group chat', 'Lena Fischer'])
+  assert.deepEqual([item(w, 'FLAT').title, item(w, 'FLAT').from.name, item(w, 'FLAT').read], ['Alerts', 'Build Bot', false])
+  const a = item(w, 'OPS/threads/a')
+  assert.deepEqual([a.title, a.preview, a.from.name, a.place, a.read, a.mentionsMe], ['staging is down', 'it is back', 'Marek Novak', 'Backend', false, undefined])
+  // By name alone: @all is none.
+  assert.deepEqual([item(w, 'OPS/threads/b').mentionsMe, item(w, 'OPS/threads/c').mentionsMe], [true, undefined])
+  assert.deepEqual([item(w, 'OPS/threads/b').read, item(w, 'OPS/threads/c').read], [false, true])
+  assert.equal(w.count('people'), 0, 'the messages had the names')
+})
+
+test('a reply is unread for who follows the thread, or is named in it, as in Google Chat itself', limit, async () => {
+  const g = google()
+  g.space({ id: 'OPS', title: 'Backend', read: 20, seen: { followed: 15 }, messages: [
+    ...['followed', 'other', 'named'].map((id) => ({ id, from: MAREK, ago: 50, text: id })),
+    { from: LENA, ago: 10, text: 'news', thread: 'followed' },
+    { from: LENA, ago: 9, text: 'news', thread: 'other' },
+    { from: LENA, ago: 8, text: '<users/1> look', thread: 'named', mentions: ['me'] },
+  ] })
+  const w = await from(g)
+  assert.deepEqual(['followed', 'other', 'named'].map((t) => item(w, `OPS/threads/${t}`).read), [false, true, false])
+})
+
+test('the rev is of the last message of somebody else: not of the person’s own, an edit or a deletion of an older one', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 30, messages: [{ id: 'one', from: DANA, ago: 20, text: 'hi' }, { id: 'two', from: DANA, ago: 19, text: 'there' }] })
+  const w = await from(g)
+  const { rev } = item(w, 'DM')
+  g.say('DM', { from: 'me', ago: 0, text: 'hello' })
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([item(w, 'DM').rev, item(w, 'DM').preview], [rev, 'there'])
+  g.say('DM', { from: DANA, ago: 0, text: 'one more' })
+  await w.pass(3 * MINUTE)
+  assert.notEqual(item(w, 'DM').rev, rev)
+  assert.equal(item(w, 'DM').preview, 'one more')
+})
+
+test('how far back: read ones by the setting, unread ones for 30 days; no message is asked for again', limit, async () => {
+  const g = google()
+  const days = (n) => (n * DAY) / MINUTE
+  for (const [id, ago, read] of [['r2', 2, 1], ['r5', 5, 1], ['u20', 20, null], ['u40', 40, null]]) g.space({ id, type: 'DIRECT_MESSAGE', read, messages: [{ from: DANA, ago: days(ago), text: id }] })
+  const w = await from(g, { values: { days: '3' } })
+  assert.deepEqual(ids(w), ['r2', 'u20'])
+  assert.equal(w.source.describe().scope, 'Unread chats, and read ones of the last 3 days')
+  const n = w.count('messages')
+  w.set({ days: '7' })
+  await w.settle()
+  assert.deepEqual([ids(w), w.count('messages')], [['r2', 'r5', 'u20'], n])
+})
+
+test('a quiet look costs one list and one search; a read in Google Chat itself is seen', limit, async () => {
+  const g = google()
+  for (let i = 0; i < 30; i++) g.space({ id: `S${i}`, type: 'DIRECT_MESSAGE', read: i ? 0 : 50, messages: [{ from: DANA, ago: 20 + i, text: 'x' }] })
+  const w = await from(g)
+  w.asked.length = 0
+  await w.pass(2 * MINUTE + 1_000)
+  // The unread one's read time as well.
+  assert.deepEqual(w.names(), ['spaces', 'mentions', 'spaceRead'])
+  g.read('S0', 0)
+  await w.pass(2 * MINUTE + 1_000)
+  assert.equal(item(w, 'S0').read, true)
+  // Marked unread there: now and then each space is looked at.
+  g.read('S5', 60)
+  await w.pass(25 * MINUTE)
+  assert.equal(item(w, 'S5').read, false)
+})
+
+test('Mark read and unread of whole conversations and of threads reach Google, and nothing newer is hidden', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: DANA, ago: 5, text: 'hi' }] })
+  g.space({ id: 'OPS', title: 'Backend', read: 60, seen: { a: 60 }, messages: [
+    { id: 'a', from: MAREK, ago: 50, text: 'first' },
+    { id: 'b', from: MAREK, ago: 40, text: 'second' },
+    { id: 'r', from: LENA, ago: 10, text: 'answer', thread: 'a' },
+  ] })
+  const w = await from(g)
+  assert.deepEqual(await mark(w, true, 'DM', 'OPS/threads/b', 'OPS/threads/a'), { done: ['spaces/OPS/threads/b', 'spaces/OPS/threads/a', 'spaces/DM'], refused: [] })
+  assert.deepEqual([g.unread('DM'), g.unread('OPS')], [[], []])
+  assert.deepEqual(ids(w).map((i) => item(w, i).read), [true, true, true])
+  await mark(w, false, 'DM', 'OPS/threads/a')
+  assert.deepEqual([g.unread('DM').length, g.unread('OPS')], [1, ['a.r']])
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([item(w, 'DM').read, item(w, 'OPS/threads/a').read, item(w, 'OPS/threads/b').read], [false, false, true])
+
+  // One that comes while the mark is on its way stays unread: it goes to what was in the list.
+  const hold = gate()
+  w.before = async ({ name }) => (name === 'setSpaceRead' ? hold.then(() => undefined) : undefined)
+  const marking = mark(w, true, 'DM')
+  g.say('DM', { from: DANA, ago: 0, text: 'and one more' })
+  hold.open()
+  await marking
+  assert.equal(g.unread('DM').length, 1)
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([item(w, 'DM').read, item(w, 'DM').preview], [false, 'and one more'])
+})
+
+test('a mark that would change other conversations is kept here, survives a restart, and ends with the next message', limit, async () => {
+  const g = google()
+  g.space({ id: 'OPS', title: 'Backend', read: 60, messages: [{ id: 'early', from: MAREK, ago: 50, text: 'early' }, { id: 'late', from: LENA, ago: 40, text: 'late' }] })
+  let w = await from(g)
+  assert.deepEqual((await mark(w, true, 'OPS/threads/late')).refused, [])
+  assert.deepEqual([w.count('setSpaceRead'), g.unread('OPS').length], [0, 2])
+  assert.deepEqual([item(w, 'OPS/threads/late').read, item(w, 'OPS/threads/early').read], [true, false])
+  assert.equal(w.source.item('spaces/OPS/threads/late').kept, 'read')
+  await w.pass(30 * MINUTE)
+  assert.equal(item(w, 'OPS/threads/late').read, true)
+  w = await w.again()
+  await w.begin()
+  await w.pass(3 * MINUTE)
+  assert.equal(item(w, 'OPS/threads/late').read, true, 'after a restart')
+  // Once the one before is read, Google is told of both.
+  await mark(w, true, 'OPS/threads/early')
+  assert.deepEqual(g.unread('OPS'), [])
+  await w.pass(3 * MINUTE)
+  assert.equal(w.source.item('spaces/OPS/threads/late').kept, null)
+
+  g.space({ id: 'NEW', title: 'Shop', read: 60, messages: [{ id: 'e', from: MAREK, ago: 0, text: 'early' }, { id: 'l', from: LENA, ago: 0, text: 'late' }] })
+  await w.pass(3 * MINUTE)
+  await mark(w, true, 'NEW/threads/l')
+  assert.equal(item(w, 'NEW/threads/l').read, true)
+  g.say('NEW', { from: MAREK, ago: 0, text: '<users/1> still there?', thread: 'l', mentions: ['me'] })
+  await w.pass(3 * MINUTE)
+  assert.equal(item(w, 'NEW/threads/l').read, false, 'something newer is never hidden')
+})
+
+test('a mark that Google does not take: refused with the reason, and the list is as it was', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: DANA, ago: 5, text: 'hi' }] })
+  const w = await from(g)
+  g.noApp = true
+  const { refused } = await mark(w, true, 'DM')
+  assert.deepEqual([refused[0].reason, item(w, 'DM').read, w.r.status().problem.why, w.reader.state.state], ['refused', false, 'noApp', 'ok'])
+  assert.match(refused[0].text, /Chat app configuration/)
+  await w.pass(3 * MINUTE)
+  assert.equal(w.r.status().problem.why, 'noApp', 'it is still so')
+  g.noApp = false
+  assert.deepEqual((await mark(w, true, 'DM')).refused, [])
+  assert.equal(w.r.status().problem, null)
+  assert.equal((await mark(w, true, 'NOBODY')).refused[0].reason, 'notFound')
+  for (const [args, code] of [[{}, 'badParams'], [{ ids: ['x'] }, 'badParams'], [{ ids: [], read: true }, 'badParams'], [{ ids: Array(101).fill('x'), read: true }, 'badParams']]) await assert.rejects(w.source.setRead(args), { code })
+})
+
+test('whatever is marked: other conversations stay as they are at Google, and nothing newer than what was seen is read', { timeout: 60_000 }, async () => {
+  let seed = 20_261_229
+  const next = (n) => Math.floor((seed = (seed * 16_807) % 2_147_483_647) / 7) % n
+  for (let round = 0; round < 400; round++) {
+    const g = google()
+    const messages = []
+    const seen = {}
+    const threads = 2 + next(4)
+    let ago = 200
+    for (let i = 0; i < 4 + next(12); i++) {
+      const t = `t${next(threads)}`
+      const there = messages.some((m) => m.id === t)
+      const who = ['me', DANA, MAREK][next(3)]
+      messages.push({ ...(there ? { id: `m${i}`, thread: t } : { id: t }), from: who, ago: (ago -= 1 + next(9)), text: `${i}`, ...(who !== 'me' && next(5) === 0 ? { mentions: ['me'] } : {}) })
+      if (there && next(3) === 0) seen[t] = next(200)
+    }
+    g.space({ id: 'S', title: 'S', read: next(220), seen, messages })
+    const w = await from(g)
+    for (let step = 0; step < 6; step++) {
+      const all = ids(w)
+      if (!all.length) break
+      const id = all[next(all.length)]
+      const thread = id.split('/').at(-1)
+      const read = next(3) > 0
+      const at = `round ${round}, step ${step}: ${id} ${read}`
+      const mine = (part) => part.startsWith(`${thread}.`)
+      const was = { google: g.unread('S'), list: new Map(all.map((i) => [i, item(w, i).read])) }
+      // Sometimes one comes that the list has not heard of.
+      const late = next(4) === 0 ? g.say('S', { from: DANA, ago: 0, text: 'late', thread, mentions: ['me'] }) : null
+      assert.deepEqual((await mark(w, read, id)).refused, [], at)
+      const now = g.unread('S')
+      // The person sees what they asked for, or, when they have not seen the newest message, that it is unread.
+      if (!late) assert.equal(item(w, id).read, read, at)
+      for (const i of all) if (i !== id && !late) assert.equal(item(w, i).read, was.list.get(i), `${at}, ${i} in the list`)
+      if (read) {
+        // Read at Google is only what was marked here now or before.
+        const gone = was.google.filter((p) => !now.includes(p))
+        for (const p of gone) assert.ok(mine(p) || was.list.get(`S/threads/${p.split('.')[0]}`) === true, `${at}: ${p} is read at Google`)
+        if (late) assert.ok(now.includes(late), `${at}: the late one is unread`)
+      } else {
+        for (const p of now.filter((p) => !was.google.includes(p) && p !== late)) assert.ok(mine(p) || was.list.get(`S/threads/${p.split('.')[0]}`) === false, `${at}: ${p} is unread at Google`)
+      }
+      await w.pass(3 * MINUTE)
+      if (late) assert.equal(item(w, id).read, false, `${at}: a newer one is shown`)
+      else assert.equal(item(w, id).read, read, `${at}, after a look`)
+    }
+    await w.source.stop()
+  }
+})
+
+test('Google asks to wait: nothing is asked until then, and it goes on by itself', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', messages: [{ from: DANA, ago: 5, text: 'hi' }] })
+  const w = await from(g)
+  w.before = async () => no(429, 'RATE_LIMIT_EXCEEDED', 'x', { 'retry-after': '600' })
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([w.reader.state.state, w.reader.state.why, ids(w)], ['error', 'wait', ['DM']])
+  const n = w.asked.length
+  const { refused } = await mark(w, true, 'DM')
+  assert.deepEqual([refused[0].reason, w.asked.length], ['busy', n])
+  await w.pass(8 * MINUTE)
+  assert.equal(w.asked.length, n)
+  w.before = async () => {}
+  await w.pass(4 * MINUTE)
+  assert.deepEqual([w.reader.state.state, w.source.problem], ['ok', null])
+  assert.ok(w.asked.length > n)
+  // Without a time from Google the waits grow.
+  w.before = async () => no(503, '')
+  w.asked.length = 0
+  await w.pass(60 * MINUTE)
+  assert.ok(w.asked.length <= 8, String(w.asked.length))
+})
+
+test('many spaces keep to Google’s limits, also with others that use the same app', limit, async () => {
+  const g = google()
+  for (let i = 0; i < 900; i++) g.space({ id: `S${i}`, type: 'DIRECT_MESSAGE', messages: [{ from: DANA, ago: 5 + i, text: 'x' }] })
+  const w = await from(g)
+  await w.pass(12 * MINUTE)
+  assert.equal(w.reader.items.size, 900)
+  for (const a of w.asked) {
+    const minute = w.asked.filter((b) => b.at >= a.at && b.at < a.at + MINUTE)
+    assert.ok(minute.length <= 850, `${minute.length} in a minute`)
+  }
+})
+
+test('one space that Google does not give costs itself; an answer that is none does not empty the list', limit, async () => {
+  const g = google()
+  for (const id of ['A', 'B', 'C']) g.space({ id, type: 'DIRECT_MESSAGE', messages: [{ from: DANA, ago: 5, text: id }] })
+  const w = world({ google: g })
+  w.before = async ({ id }) => (id === 'spaces/B' ? no(500, '') : undefined)
+  await w.begin()
+  assert.deepEqual([ids(w), w.reader.state.state], [['A', 'C'], 'ok'])
+  w.before = async ({ name }) => (name === 'spaces' ? json(200, { spaces: 'x' }) : undefined)
+  await w.pass(3 * MINUTE)
+  assert.deepEqual([ids(w), w.reader.state.state], [['A', 'C'], 'error'])
+  w.before = async () => {}
+  await w.pass(12 * MINUTE)
+  assert.deepEqual([ids(w), w.reader.state.state], [['A', 'B', 'C'], 'ok'])
+  // One the person left is gone.
+  g.leave('B')
+  await w.pass(3 * MINUTE)
+  assert.deepEqual(ids(w), ['A', 'C'])
+})
+
+test('content: the messages in order, only for the rev there is, and not when it is switched off', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', messages: [
+    { id: 'a', from: DANA, ago: 9, text: 'is it *done*?' },
+    { id: 'b', from: 'me', ago: 8, text: 'yes' },
+    { id: 'c', from: DANA, ago: 7, text: 'see <https://harbor.example/x|this>', more: { attachment: [{ contentName: 'plan.pdf', contentType: 'application/pdf' }] } },
+  ] })
+  const w = await from(g)
+  const { id, rev } = item(w, 'DM')
+  const ask = (args) => w.settle().then(() => w.source.content(args))
+  const { parts, ...rest } = await ask({ id, rev })
+  assert.deepEqual(rest, { rev })
+  assert.deepEqual(parts.map(({ from, mine, text }) => [from, mine ?? false, text]), [
+    ['Dana Wells', false, 'is it done?'],
+    ['Sam Rivers', true, 'yes'],
+    ['Dana Wells', false, 'see this <https://harbor.example/x>\n[file: plan.pdf]'],
+  ])
+  assert.equal(await ask({ id, rev: 'older' }), null)
+  assert.equal(await ask({ id: 'spaces/X', rev }), null)
+  // A newer one came that the list does not have yet.
+  g.say('DM', { from: DANA, ago: 0, text: 'and?' })
+  assert.equal(await ask({ id, rev }), null)
+  assert.ok(w.source.describe().can.includes('content'))
+  w.set({ fullText: false })
+  assert.equal(w.source.describe().can.includes('content'), false)
+  await w.pass(3 * MINUTE)
+  assert.equal(await ask({ id, rev: item(w, 'DM').rev }), null)
+  w.set({ fullText: true })
+  for (let i = 0; i < 25; i++) await ask({ id, rev: item(w, 'DM').rev }).catch((e) => assert.equal(e.code, 'limited'))
+  await assert.rejects(ask({ id, rev: item(w, 'DM').rev }), { code: 'limited' })
+  await assert.rejects(ask({}), { code: 'badParams' })
+})
+
+test('another account: nothing of the first one is left, here or in the storage', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', messages: [{ from: DANA, ago: 5, text: 'a secret plan' }] })
+  const w = await from(g)
+  await w.pass(MINUTE)
+  assert.ok([...w.store.data.values()].some((v) => v.includes('a secret plan')))
+  await w.r.account.signOut()
+  await w.pass(MINUTE)
+  assert.deepEqual([ids(w), w.reader.state.state], [[], 'signedOut'])
+  assert.ok(![...w.store.data.values()].some((v) => /secret plan|Dana/.test(v)))
+  assert.deepEqual(w.warned, [])
+})

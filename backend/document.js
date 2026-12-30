@@ -35,12 +35,12 @@ function attachedTo(raw) {
 }
 
 /**
- * @param {{ space: any, conv: any, raws: any[], first: any[], more: boolean, title: string, me: string, nameOf: (id: string) => string }} o
+ * @param {{ space: any, conv: any, raws: any[], first: any[], more: boolean, title: string, place: string, me: string, nameOf: (id: string) => string }} o
  *   `more`: Google has older messages; `first`: the one a thread began with, when it is among those
  * @returns `rev` and `upTo`: the newest message of somebody else in it, by its name and its time; `fresh`: the first one that is not read;
  *   `gap`: where older messages are left out, `top` or, in a thread, `first` for after its first message
  */
-export function documentOf({ space, conv, raws, first, more, title, me, nameOf }) {
+export function documentOf({ space, conv, raws, first, more, title, place, me, nameOf }) {
   const all = raws.map(messageFrom).filter(Boolean).sort((a, b) => byTime(a.at, b.at))
   const read = isRead(space, conv)
   const one = (m) => {
@@ -93,6 +93,7 @@ export function documentOf({ space, conv, raws, first, more, title, me, nameOf }
   const at = messages.findIndex((m) => all.some((x) => x.part === m.id && isFresh(x)))
   return {
     title,
+    place,
     rev: lead?.part ?? '',
     upTo: lead?.at ?? '',
     fresh: at > 0 ? messages[at].id : null,
@@ -145,7 +146,7 @@ export function itemText(doc) {
     texts.splice(first, 1)
     gone = true
   }
-  const text = [`A conversation in Google Chat, the oldest message first: ${clean(doc.title, 200)}`, ...(gone ? ['(Older messages are left out here. They are in Google Chat.)'] : []), '', ...texts].join('\n').trim()
+  const text = [`A conversation in Google Chat, the oldest message first: ${clean(doc.title, 200)}`, ...(doc.place ? [`In the space ${clean(doc.place, 120)}`] : []), ...(gone ? ['(Older messages are left out here. They are in Google Chat.)'] : []), '', ...texts].join('\n').trim()
   if (bytes(text) <= ITEM_BYTES) return text
   // A cut character at the end becomes none.
   const start = new TextDecoder().decode(new TextEncoder().encode(text).subarray(0, ITEM_BYTES)).replace(/\ufffd$/, '')

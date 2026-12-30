@@ -1,0 +1,51 @@
+// The page's own look at a tree: what is not listed there is not made, should the backend ever let it through.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { draw } from '../views/chat/draw.js'
+
+/** As much of a document as draw.js uses. It has no way to take HTML. */
+class El {
+  dataset = {}
+  attrs = {}
+  kids = []
+  constructor(tag) {
+    this.tag = tag
+  }
+  append(...kids) {
+    this.kids.push(...kids)
+  }
+  setAttribute(k, v) {
+    this.attrs[k] = v
+  }
+}
+const doc = { createElement: (t) => new El(t), createDocumentFragment: () => new El('#') }
+const drawn = (tree) => {
+  const links = []
+  return { kids: draw(tree, (_, href) => links.push(href), doc).kids, links }
+}
+
+test('elements and attributes that are not listed are not made, and their words stay', () => {
+  for (const t of ['script', 'style', 'iframe', 'img', 'svg', 'form', 'input', 'P', 'constructor', '__proto__', '', null, 7]) {
+    const [el] = drawn([{ t, a: { id: 'chat', src: 'x', onclick: 'x', style: 'x' }, c: ['x'] }]).kids
+    assert.deepEqual([el.tag, el.attrs, el.id, el.kids], ['span', {}, undefined, ['x']], String(t))
+  }
+  const [p] = drawn([{ t: 'p', a: { class: 'strip', href: 'https://a.example/' }, c: ['t'] }]).kids
+  assert.deepEqual([p.tag, p.attrs, p.className, p.dataset], ['p', {}, undefined, {}])
+})
+
+test('a link has no address a browser would find, and only one that a person may follow', () => {
+  const { kids, links } = drawn([{ t: 'a', a: { href: 'https://a.example/', goes: 'a.example' }, c: ['x'] }, { t: 'a', a: { href: 'mailto:a@b.example' }, c: ['m'] }])
+  assert.deepEqual(kids.map((k) => [k.tag, k.attrs, k.tabIndex, k.dataset]), [['span', { role: 'link' }, 0, { goes: 'a.example' }], ['span', { role: 'link' }, 0, {}]])
+  assert.deepEqual(links, ['https://a.example/', 'mailto:a@b.example'])
+  for (const href of ['javascript:x', 'data:text/html,x', '//a.example', ' https://a.example', 'file:///x', 7, null, undefined]) {
+    const bad = drawn([{ t: 'a', a: { href }, c: ['x'] }])
+    assert.deepEqual([bad.links, bad.kids[0].attrs, bad.kids[0].kids], [[], {}, ['x']], String(href))
+  }
+})
+
+test('no tree breaks it, however deep or odd', () => {
+  let deep = ['x']
+  for (let i = 0; i < 5_000; i++) deep = [{ t: 'blockquote', c: deep }]
+  assert.equal(drawn(deep).kids.length, 1)
+  for (const odd of [null, 7, 'x', [null], [undefined, 7, {}], [{ t: 'p', c: 7 }]]) assert.ok(drawn(odd))
+})

@@ -76,13 +76,13 @@ const WORDS = {
     tone: 'warn',
     do: 'signIn',
     title: 'A box was left unticked at Google',
-    text: 'It is {boxes}. Without it agentloft cannot show your chats. Sign in again, and leave every box on Google’s page ticked. If there is no such box, add all four scopes to your app first: step 5 below.',
+    text: '{boxes}. Without it agentloft cannot show your chats. Sign in again, and leave every box on Google’s page ticked. If there is no such box, add all four scopes to your app first: step 5 below.',
   },
   noDirectory: {
     tone: 'warn',
     do: 'signIn',
     title: 'Some people may have no name here',
-    text: 'On Google’s page {boxes} was left unticked. Everything else works. To see every name, sign in again and leave every box ticked.',
+    text: '{boxes}. Everything else works. To see every name, sign in again and leave every box ticked.',
   },
   // Google writes only that its guides need "a Business or Enterprise Google Workspace account".
   personal: {
@@ -176,10 +176,15 @@ export const WHYS = Object.keys(WORDS)
 
 const list = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`)
 
-/** The words for a reason: { why, title, text, tone, again, signIn, page? }; null for none. `lacks`: the scopes not given, by their names in account.js. */
+/**
+ * The words for a reason; null for none. `lacks`: the scopes not given, by their names in account.js.
+ * @param {string | null | undefined} why @param {{ lacks?: string[] }} [o]
+ * @returns {{ why: string, title: string, text: string, tone: string, again: boolean, signIn: boolean, page?: { label: string, url: string } } | null}
+ */
 export function say(why, { lacks = [] } = {}) {
   if (!why) return null
   const { page, do: helps, text, ...words } = WORDS[why] ?? WORDS.failed
-  const boxes = list(lacks.map((l) => BOXES[l]).filter(Boolean)) || 'one of them'
+  const named = lacks.map((l) => BOXES[l]).filter(Boolean)
+  const boxes = named.length ? `Not ticked: ${list(named)}` : 'It is one of the four on Google’s page'
   return { why, ...words, text: text.replace('{boxes}', () => boxes), again: helps === 'again', signIn: helps === 'signIn', ...(page ? { page: PAGES[page] } : {}) }
 }

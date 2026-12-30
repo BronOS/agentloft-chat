@@ -14,9 +14,18 @@ import { after, byTime, justBefore } from './stamp.js'
 /** Whether all top-level messages after the space's read time are known. */
 const isWhole = (space) => !space.from || !after(space.from, space.read)
 
-/** Whether moving the space's read time to `time` leaves every conversation but `id` as it is shown. One that is marked here stays so. */
-const harmless = (space, id, time) =>
-  [...space.convs.values()].every((c) => c.id === id || markOf(c) !== undefined || isUnread(space, c) === isUnread({ ...space, read: time }, c))
+/** Whether moving the space's read time to `time` leaves the messages of every conversation but `id` as they are, but for those marked so here. */
+const harmless = (space, id, time) => {
+  const there = { ...space, read: time }
+  const read = after(time, space.read)
+  return [...space.convs.values()].every((c) => {
+    if (c.id === id || markOf(c) === read) return true
+    const [was, is] = [unreadIn(space, c), unreadIn(there, c)]
+    // Only the newest mention in a thread is known, and there may be earlier ones that are not read.
+    if (read && was.reply && !c.r && !after(c.top, time)) return false
+    return was.start === is.start && was.reply === is.reply
+  })
+}
 
 /** How far the space's read time may go, so that `conv` is read: null when it may not. */
 function reach(space, conv) {

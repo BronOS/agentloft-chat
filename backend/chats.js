@@ -267,13 +267,14 @@ export class Chats {
     if (not) return { state: not.why === 'waiting' && !not.title ? 'loading' : 'none', notice: not.title ? { ...not, again: false } : null, messages: [] }
     const notice = e.trouble ?? e.unmarked ?? null
     if (!e.doc) return { state: e.loading || !e.trouble ? 'loading' : 'none', notice, messages: [] }
-    const { title, gap, fresh, messages } = e.doc
+    const { title, place, gap, fresh, messages } = e.doc
     const now = this.#o.time.steady()
     return {
       state: 'ready',
       notice: e.trouble === GONE ? { ...GONE, text: `${GONE.text} Below is what it said when it was last read.` } : notice,
       kept: KEPT[e.kept] ?? '',
       title,
+      place,
       gap,
       fresh: this.#isRead(e) ? null : fresh,
       messages: messages.map((m) => ({

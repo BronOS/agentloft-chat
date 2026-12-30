@@ -139,7 +139,8 @@ export function gate({ method, url, body }) {
   } catch {
     throw unsafe('not an address')
   }
-  const clean = !u.username && !u.password && !u.hash && !/%|\/\/|\.\./.test(u.pathname) && url.startsWith(`${u.origin}/`)
+  // Written as it goes out, so that what is looked at here is what is asked for.
+  const clean = url === u.href && !u.username && !u.password && !u.hash && !/%|\/\//.test(u.pathname)
   const may = clean && ALLOWED.find((a) => a.origin === u.origin && a.method === method && a.path.test(u.pathname))
   if (!may || (may.search !== undefined && u.search !== may.search)) throw unsafe('not an address this plugin may call')
   if (may.body ? typeof body !== 'string' || !may.body(body) : body !== undefined) throw unsafe('the read state is all this plugin changes')

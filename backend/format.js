@@ -27,7 +27,7 @@ const TOKEN = new RegExp(
   'g',
 )
 
-/** A link, or its words where it leads nowhere a browser may go. */
+/** A link; its words where it leads to a mail address; null where it leads nowhere a browser may go. */
 export function linkTo(address, words) {
   const href = safeHref(address)
   if (!href) return null
@@ -98,7 +98,7 @@ export function treeOf(text, nameOf, me = '') {
       if (user ?? chatUser) return hold(mention(user ?? chatUser, nameOf, me)) ?? whole
       if (emoji !== undefined) return hold(`:${emoji}:`) ?? whole
       if (chatEmoji !== undefined) return hold(':emoji:') ?? whole
-      if (address !== undefined) return hold(linkTo(address, words)) ?? whole
+      if (address !== undefined) return hold(linkTo(address, words) ?? whole) ?? whole
       // A sentence's end is none of the address's, nor is a bracket that was opened before it.
       let end = bare.replace(/[.,;:!?'*_~]+$/, '')
       if (/[)\]]$/.test(end) && !/[([]/.test(end)) end = end.replace(/[)\]]+[.,;:!?'*_~]*$/, '')

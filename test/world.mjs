@@ -63,7 +63,7 @@ const worlds = new Map()
 globalThis.fetch = (url, init) => worlds.get(/AT-(\w+)/.exec(init.headers.authorization)[1])(url, init)
 
 let count = 0
-export function world({ google = new Chat(), values = {}, store = new Store(), kept = { clientId: ID, grant: 'G-1', user: 'users/1', email: 'sam@harbor.example', owner: 'O-0' }, projects = ['p1'], clock = new Clock() } = {}) {
+export function world({ google = new Chat(), values = {}, store = new Store(), kept = { clientId: ID, grant: 'G-1', user: 'users/1', email: 'sam@harbor.example', name: 'Sam Rivers', owner: 'O-0' }, projects = ['p1'], clock = new Clock() } = {}) {
   const token = `w${++count}`
   const r = rig({ kept })
   const w = {

@@ -11,10 +11,11 @@ export const AUTH_URL = 'http://accounts.google.com/o/oauth2/v2/auth'
 export const TOKEN_URL = 'http://oauth2.googleapis.com/token'
 
 const chat = new Chat()
+const START = Date.now()
 /** The spaces as the file had them last: one that is the same there keeps the marks it got here. */
 let filed = new Map()
 
-function file({ me, people = {}, now, files = {}, noApp = false, spaces }) {
+function file({ me, people = {}, now = START, files = {}, noApp = false, spaces }) {
   Object.assign(chat, { me, people, files, noApp, now: () => now })
   const next = new Map(spaces.map((s) => [s.id, JSON.stringify(s)]))
   for (const s of spaces) if (filed.get(s.id) !== next.get(s.id)) chat.space(s)
@@ -23,7 +24,7 @@ function file({ me, people = {}, now, files = {}, noApp = false, spaces }) {
 }
 
 /**
- * `google.json`: { me, people, now (ms: what every `ago` counts from), spaces (as `Chat.space` takes them), files?, noApp?,
+ * `google.json`: { me, people, now? (ms: what every `ago` counts from, else when this started), spaces (as `Chat.space` takes them), files?, noApp?,
  * refuse?: true (401, as for a token that was taken away), fail?: { api?: 'people', status, reason?, message?, retryAfter? } }.
  */
 export async function send(url, init) {
