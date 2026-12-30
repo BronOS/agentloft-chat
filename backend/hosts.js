@@ -1,5 +1,6 @@
 // Addresses in a message: which ones a link may have, and whether its words name another one than it goes to.
 
+import { cut } from './clean.js'
 import { decode } from './entities.js'
 
 const MAX_HREF = 2_048
@@ -68,9 +69,22 @@ function named(text) {
   return out
 }
 
+/** A whole address that words are, `https://` in front or not; null for other words, and for a site's name alone. */
+function wholeIn(text) {
+  const words = text.trim()
+  if (/\s/.test(words) || !/^https?:\/\/.|^[^/]+\/./i.test(words)) return null
+  try {
+    return new URL(/^https?:\/\//i.test(words) ? words : `https://${words}`)
+  } catch {
+    return null
+  }
+}
+/** What tells two pages of a site apart. */
+const pageOf = (u) => u.pathname.replace(/\/$/, '') + u.search + u.hash
+
 /**
- * Where a link goes, when its words name another address (another host, `https` for `http`, another port) or its own has letters
- * that may pass for others; else null. Another part of the same site is another one too: anybody may have a page at some. Said too often it
+ * Where a link goes, when its words name another address (another host, `https` for `http`, another port, or another page when they are
+ * a whole address) or its own has letters that may pass for others; else null. Another part of the same site is another one too: anybody may have a page at some. Said too often it
  * is not read any more: a file's name, or two words with a dot between them, do not count.
  * @param {string} href from safeHref @param {string} text its words, as they stand on the page
  */
@@ -91,6 +105,8 @@ export function elsewhere(href, text) {
   const all = named(text)
   if (all.some(({ host: h }) => h !== host)) return at
   if (all.some(({ safe }) => safe && u.protocol === 'http:')) return `http://${at}`
+  const whole = all.length ? wholeIn(text) : null
+  if (whole && pageOf(whole) !== pageOf(u)) return cut(`${at}${u.pathname}${u.search}${u.hash}`, 200)
   const real = u.port || (u.protocol === 'http:' ? '80' : '443')
   return all.some(({ port }) => (port ? port !== real : u.port)) || /(^|\.)xn--/.test(host) ? at : null
 }

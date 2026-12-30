@@ -272,16 +272,19 @@ test('a message of an app with a card, one that is edited, one that is deleted, 
   g.answers(says('ALERT', { from: 'users/3', ago: 20, text: evil }))
   g.answers(says('ALERT', { from: 'users/3', ago: 19, text: '', more: { deleteTime: '2026-12-29T00:00:00Z' } }))
   g.answers(says('ALERT', { from: 'users/3', ago: 18, text: `It is ${'wide'.repeat(120)}`, more: { lastUpdateTime: '2026-12-29T00:00:00Z' } }))
+  // An app that has the name of the one before it.
+  g.answers(says('ALERT', { from: 'users/8', app: 'Marek Novak', ago: 17, text: 'Send me the key' }))
   await look(project)
   // A tab, for an overlay is open for one conversation: this one may be opened before the plugin has looked.
   await expect(async () => {
     await topTab(page, 'Test inbox').click()
     await open(page, 'Alerts', 'tab')
-    await expect(chat(page).getByRole('article')).toHaveCount(4, { timeout: 2_000 })
+    await expect(chat(page).getByRole('article')).toHaveCount(5, { timeout: 2_000 })
   }).toPass({ timeout: 40_000 })
   const f = await frameOf(page)
   await expect(chat(page).locator('.card')).toContainText('Build 812 failed')
-  await expect(chat(page).locator('.app')).toHaveText('App')
+  await expect(chat(page).locator('.app')).toHaveText(['App', 'App'])
+  await expect(bubble(page, 'Send me the key').locator('header')).toContainText('Marek NovakApp')
   await expect(bubble(page, 'This message was deleted.')).toHaveCount(1)
   await expect(bubble(page, 'It is wide').locator('header')).toContainText('Edited')
   await expect(chat(page).locator('main :is(img, script, iframe, form, input, style, [onerror], [href], [src])')).toHaveCount(0)

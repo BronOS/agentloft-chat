@@ -18,11 +18,13 @@ const isWhole = (space) => !space.from || !after(space.from, space.read)
 const harmless = (space, id, time) => {
   const there = { ...space, read: time }
   const read = after(time, space.read)
+  // Back over messages that are not known here.
+  if (!read && after(space.from, time)) return false
   return [...space.convs.values()].every((c) => {
     if (c.id === id || markOf(c) === read) return true
     const [was, is] = [unreadIn(space, c), unreadIn(there, c)]
-    // Only the newest mention in a thread is known, and there may be earlier ones that are not read.
-    if (read && was.reply && !c.r && !after(c.top, time)) return false
+    // Only the newest mention in a thread is known. There may be earlier ones on the way, but in a thread that began after it.
+    if (was.reply && !c.r && !after(c.top, read ? time : space.read)) return false
     return was.start === is.start && was.reply === is.reply
   })
 }

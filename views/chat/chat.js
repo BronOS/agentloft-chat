@@ -2,7 +2,7 @@
 // message once and keeps it, so that the scroll place and the person's notes stay when another one comes.
 
 import { takeTextNotes, view } from '/sdk/1/view.js'
-import { draw } from './draw.js'
+import { draw, goesOn } from './draw.js'
 import { link } from './links.js'
 
 const $ = (id) => document.getElementById(id)
@@ -81,10 +81,10 @@ function write({ messages: list, gap, fresh }) {
       put(el('p', 'aside', 'Some messages in between are left out here. They are in Google Chat.'))
       before = null
     }
-    const on = dayOf(m.time)
-    if (on !== day) {
-      put(el('h2', 'day', on))
-      day = on
+    const date = dayOf(m.time)
+    if (date !== day) {
+      put(el('h2', 'day', date))
+      day = date
       before = null
     }
     if (m.id === fresh) {
@@ -92,12 +92,11 @@ function write({ messages: list, gap, fresh }) {
       before = null
     }
     const { pictures, ...said } = m
-    // The same person goes on: their name stands once.
-    const goesOn = before !== null && before.who === m.who && before.mine === m.mine && new Date(m.time) - new Date(before.time) < 5 * 60_000
-    const says = JSON.stringify([said, pictures.map((p) => p.id), goesOn])
+    const on = goesOn(before, m)
+    const says = JSON.stringify([said, pictures.map((p) => p.id), on])
     const had = messages.get(m.id)
     if (had?.says !== says) {
-      const made = { ...message(m, goesOn), says }
+      const made = { ...message(m, on), says }
       if (had) had.box.replaceWith(made.box)
       messages.set(m.id, made)
       if (!had && !m.mine) came = m
@@ -123,12 +122,12 @@ function dayOf(time) {
 }
 const clock = (time) => new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 
-function message(m, goesOn) {
-  const box = el('article', `bub${m.mine ? ' mine' : ''}${goesOn ? ' on' : ''}`)
+function message(m, on) {
+  const box = el('article', `bub${m.mine ? ' mine' : ''}${on ? ' on' : ''}`)
   box.setAttribute('aria-label', `${m.mine ? 'You' : m.who}, ${clock(m.time)}`)
   const head = el('header')
-  if (!goesOn) head.append(el('b', '', m.mine ? 'You' : m.who))
-  if (m.app && !goesOn) head.append(el('span', 'app', 'App'))
+  if (!on) head.append(el('b', '', m.mine ? 'You' : m.who))
+  if (m.app && !on) head.append(el('span', 'app', 'App'))
   const time = el('time', '', clock(m.time))
   time.dateTime = m.time
   time.title = new Date(m.time).toLocaleString()

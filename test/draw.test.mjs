@@ -1,7 +1,7 @@
 // The page's own look at a tree: what is not listed there is not made, should the backend ever let it through.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draw } from '../views/chat/draw.js'
+import { draw, goesOn } from '../views/chat/draw.js'
 
 /** As much of a document as draw.js uses. It has no way to take HTML. */
 class El {
@@ -48,4 +48,10 @@ test('no tree breaks it, however deep or odd', () => {
   for (let i = 0; i < 5_000; i++) deep = [{ t: 'blockquote', c: deep }]
   assert.equal(drawn(deep).kids.length, 1)
   for (const odd of [null, 7, 'x', [null], [undefined, 7, {}], [{ t: 'p', c: 7 }]]) assert.ok(drawn(odd))
+})
+
+test('a name stands once for messages of one sender in five minutes: a namesake, an app and one nobody knows have their own', () => {
+  const m = (more, minute = 0) => ({ by: 'users/2', app: false, who: 'Dana Wells', time: `2026-12-28T12:0${minute}:00.000Z`, ...more })
+  assert.equal(goesOn(m(), m({}, 4)), true)
+  for (const [before, next] of [[null, m()], [m(), m({}, 6)], [m(), m({ by: 'users/9' })], [m(), m({ by: 'users/9', app: true })], [m(), m({ app: true })], [m({ by: '' }), m({ by: '' })], [m(), m({ by: '' })]]) assert.equal(goesOn(before, next), false)
 })

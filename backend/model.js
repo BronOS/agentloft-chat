@@ -181,12 +181,13 @@ export const threadTime = (answer) => {
 
 /**
  * What Google has as unread in a conversation, by its read times: { start, reply }. In one line of talk it is all `start`. `upTo`: only
- * what came until then counts.
+ * what came until then counts. Of replies the newest alone is known: when that came later, there may be others before it.
  */
 export function unreadIn(space, conv, upTo = null) {
-  const counts = (at, read) => Boolean(at) && after(at, read) && (upTo === null || !after(at, upTo))
-  if (conv.id === space.id) return { start: after(upTo !== null && after(conv.last.at, upTo) ? upTo : conv.last.at, space.read), reply: false }
-  return { start: counts(conv.top, space.read), reply: conv.r ? counts(conv.reply, conv.r) : counts(conv.asks, space.read) }
+  const late = (at) => upTo !== null && after(at, upTo)
+  const since = (at, read) => Boolean(at) && after(late(at) ? upTo : at, read)
+  if (conv.id === space.id) return { start: since(conv.last.at, space.read), reply: false }
+  return { start: !late(conv.top) && since(conv.top, space.read), reply: conv.r ? since(conv.reply, conv.r) : since(conv.asks, space.read) }
 }
 export const isUnread = (space, conv, upTo = null) => {
   const { start, reply } = unreadIn(space, conv, upTo)
@@ -250,7 +251,7 @@ export function isKept(s) {
     typeof s.threaded === 'boolean' &&
     typeof s.name === 'string' &&
     s.uri === uriOf(s.uri) &&
-    [s.active, s.read, s.from].every(time) &&
+    [s.active, s.read, s.from, s.to].every(time) &&
     Array.isArray(s.people) &&
     s.people.every(isUser) &&
     Array.isArray(s.convs) &&

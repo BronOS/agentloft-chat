@@ -42,6 +42,10 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
 - A view belongs to the account it was opened with: its key has both (`keyOf` in `chats.js`), so an old tab never shows, sends or marks for
   the next account (`test/chats.test.mjs`).
 - Mark read in a view goes up to what its page said it has drawn (`saw`), not to what the backend has.
+  From Inbox's list it goes up to what the list has now: the contract's `setRead` has only ids.
+- What the person has no access to any more is neither shown nor sent (`test/chats.test.mjs`).
+- A look reads a space back to the first day it has not read, ten pages at most and 200 more pages a look. `from` of a space says since when all is known,
+  and no mark moves the space's read time over what is not.
 - A mark never reaches further than the person saw and never changes another conversation; one that Google cannot take so is kept here, says
   so in the opened conversation, and ends with the next message (`test/source.test.mjs`, random rounds against a model of Google).
 - No message's text is ever HTML in a page: it reaches it as a tree with listed elements, and links only to http, https and mailto, whatever its

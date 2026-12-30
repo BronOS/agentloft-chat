@@ -17,8 +17,12 @@ import { after, byTime, ms, nanos, stamp } from './stamp.js'
 const PAGES = 5
 const AT_ONCE = 4
 const IN_A_ROW = 5
-/** The newest messages of a space, and its threads that are kept. */
+/** Messages of a space, a page. A space new here is read back to `since`, a known one to what is known: so many pages of one at most, */
 const MESSAGES = 200
+const DEEP = 10
+/** and so many after the first ones in a look, a third of what a minute may have (limit.js). The next look goes on. */
+const MORE = 200
+/** Threads of a space that are kept. */
 const THREADS = 150
 /** The list of spaces may know of a message before the messages do: so often it is asked for again. A deleted one looks the same. */
 const LAG = 3
@@ -42,12 +46,14 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
   /** Calls nobody answered, and whether one for names was among them. */
   let lost = 0
   let nameless = false
+  let more = MORE
+  const start = stamp(BigInt(Math.trunc(since)) * 1_000_000n)
   const spaces = new Map((await everySpace()).filter((s) => s.active && ms(s.active) > since).map((s) => [s.id, s]))
   const hits = await mentions(spaces)
   box.listed(spaces)
   const todo = [...spaces.values()].filter((s) => {
     const had = box.get(s.id)
-    return !had || all || anew || had.stale || had.active !== s.active || hits.has(s.id) || [...had.convs.values()].some((c) => c.mark || isUnread(had, c))
+    return !had || all || anew || had.stale || had.short || had.active !== s.active || hits.has(s.id) || [...had.convs.values()].some((c) => c.mark || isUnread(had, c))
   })
   // Those that could not be read the last time come last, or a few of them would keep the others away.
   todo.sort((a, b) => Boolean(box.get(a.id)?.stale) - Boolean(box.get(b.id)?.stale) || byTime(b.active, a.active))
@@ -118,18 +124,19 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
     const answer = await ask('spaceRead', { space: s.id })
     const read = nanos(answer?.lastReadTime) ? stamp(answer.lastReadTime) : ''
     const unread = had && [...had.convs.values()].some((c) => isUnread(had, c))
-    let space = { ...s, read, from: had?.from ?? '', people: had?.people ?? [], convs: had?.convs ?? new Map(), stale: false }
+    let space = { ...s, read, from: had?.from ?? '', to: had?.to ?? '', short: false, people: had?.people ?? [], convs: had?.convs ?? new Map(), stale: false }
     space.lag = had?.lag
-    if (!had || had.stale || had.active !== s.active || found.length || anew || texts || (all && unread)) {
-      const { messages = [], nextPageToken } = (await ask('messages', { space: s.id, size: MESSAGES })) ?? {}
-      if (!Array.isArray(messages)) throw bad()
-      const times = messages.map((m) => stamp(m?.createTime)).filter(Boolean)
-      const from = nextPageToken && times.length ? times.sort(byTime)[0] : ''
+    if (!had || had.stale || had.short || had.active !== s.active || found.length || anew || texts || (all && unread)) {
+      const known = had?.to && !had.short && !anew && !texts ? had.to : ''
+      const { messages, from, to, short } = await readBack(s, after(known, start) ? known : start)
       const raws = [...messages, ...found]
       await named(raws)
-      space = { ...space, from, convs: conversationsOf(space, raws, { me, from, nameOf: (id) => names.of(id) }) }
+      const whole = conversationsOf(space, raws, { me, from, nameOf: (id) => names.of(id) })
+      // These go on from what was known: then that counts too.
+      const joined = from && had?.to && !after(from, had.to) && after(from, had.from)
+      space = { ...space, from: joined ? had.from : from, to: to || space.to, short, convs: whole }
       const met = raws.map(messageFrom).filter((m) => m?.user && !m.bot && m.user !== me)
-      space.lag = after(s.active, times.sort(byTime).at(-1) ?? '') ? ((had?.active === s.active && had.lag) || 0) + 1 : 0
+      space.lag = after(s.active, to) ? ((had?.active === s.active && had.lag) || 0) + 1 : 0
       space.stale = space.lag > 0 && space.lag <= LAG
       space.people = [...new Set([...met.map((m) => m.user), ...space.people])].slice(0, PEOPLE)
     }
@@ -143,6 +150,26 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
       if (conv.id !== s.id) await readThread(space, conv, had?.convs.get(conv.id))
     }
     return space
+  }
+
+  /**
+   * The messages of a space, the newest first, back to `floor`: { messages, from, to, short }. `from`: they are all since then, '' for all
+   * there are; `to`: when the newest came; `short`: this look may ask for no more.
+   */
+  async function readBack(s, floor) {
+    const messages = []
+    let page
+    for (let n = 1; ; n++) {
+      const answer = (await ask('messages', { space: s.id, size: MESSAGES, page })) ?? {}
+      if (!Array.isArray(answer.messages ?? [])) throw bad()
+      for (const m of answer.messages ?? []) messages.push(m)
+      page = typeof answer.nextPageToken === 'string' && answer.nextPageToken ? answer.nextPageToken : undefined
+      const times = messages.map((m) => stamp(m?.createTime)).filter(Boolean).sort(byTime)
+      const from = page ? (times[0] ?? s.active) : ''
+      const done = !after(from, floor) || n >= DEEP
+      if (done || more <= 0) return { messages, from, to: times.at(-1) ?? '', short: !done }
+      more--
+    }
   }
 
   async function readThread(space, conv, had) {

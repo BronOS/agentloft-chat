@@ -78,7 +78,7 @@ const ROUTES = {
   /** users.spaces.threads.getThreadReadState: { lastReadTime }, of 1970 for a thread the person does not follow. */
   threadRead: { api: CHAT, method: 'GET', path: (a) => `/v1/users/me/${thread(a.thread)}/threadReadState` },
   /**
-   * spaces.messages.list. The newest messages of a space, or of one `thread` of it; `oldest`: the first ones. Google writes a message's
+   * spaces.messages.list. The newest messages of a space, or of one `thread` of it, and with `page` those before; `oldest`: the first ones. Google writes a message's
    * formatting in one of two ways, by what the person's Google app is set to, so the one that format.js reads is asked for.
    */
   messages: {
@@ -90,6 +90,7 @@ const ROUTES = {
         orderBy: a.oldest ? 'createTime ASC' : 'createTime DESC',
         filter: a.thread && `thread.name = ${a.thread}`,
         showDeleted: a.deleted ? true : undefined,
+        pageToken: a.page,
         markupSyntax: 'MARKUP_SYNTAX_CHAT',
       })}`,
   },

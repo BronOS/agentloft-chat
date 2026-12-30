@@ -8,6 +8,8 @@
 const HEAD = 'list'
 const PART = 'part/'
 const PARTS = 16
+/** Of one part, as it is written: a value holds 1 MiB. One space at its largest is well under it (model.js, poll.js). */
+const MAX_BYTES = 900_000
 const AGAIN_MS = 5_000
 const AGAIN_MAX_MS = 300_000
 
@@ -17,9 +19,26 @@ function partOf(id) {
   for (let i = 0; i < id.length; i++) h = (Math.imul(h, 31) + id.charCodeAt(i)) >>> 0
   return h % PARTS
 }
+const bytes = new TextEncoder()
+const sizeOf = (entry) => bytes.encode(JSON.stringify(entry)).length + 1
+
+/** The entries by part: the same ones together each time, `3.0`, and what does not fit in there in the next, `3.1`. */
+function partsOf(entries) {
+  const out = new Map()
+  const now = Array.from({ length: PARTS }, () => ({ n: -1, room: 0 }))
+  for (const e of entries) {
+    const [k, size] = [partOf(e.id), sizeOf(e)]
+    if (size > now[k].room) now[k] = { n: now[k].n + 1, room: MAX_BYTES }
+    now[k].room -= size
+    const name = `${k}.${now[k].n}`
+    if (!out.has(name)) out.set(name, [])
+    out.get(name).push(e)
+  }
+  return out
+}
 
 export class Keep {
-  /** What is written: by part, { key, json }; no `json` for one that could not be read. */
+  /** What is written: by the part's name, { key, json }; no `json` for one that could not be read. */
   #parts = new Map()
   /** The head is one written or taken up here, not somebody else's. */
   #mine = false
@@ -63,8 +82,9 @@ export class Keep {
       }
       this.#mine = true
       const read = await Promise.all(
-        head.parts.map(async (key, n) => {
-          if (typeof key !== 'string') return []
+        head.parts.map(async (key) => {
+          if (typeof key !== 'string' || !key.startsWith(PART)) return []
+          const n = key.split('/')[1]
           let entries
           try {
             entries = (await store.get(key))?.value
@@ -92,8 +112,7 @@ export class Keep {
     return this.#inLine(async () => {
       const { store } = this.#o
       if (this.#blind && !entries.length) return true
-      const parts = Array.from({ length: PARTS }, () => [])
-      for (const e of entries) parts[partOf(e.id)].push(e)
+      const parts = partsOf(entries)
       const next = new Map()
       const old = []
       const written = []
@@ -103,13 +122,18 @@ export class Keep {
           await store.delete(key)
           this.#stray.delete(key)
         }
-        for (const [n, list] of parts.entries()) {
+        for (const [n, had] of this.#parts) {
+          if (parts.has(n)) continue
+          // One that could not be read stays while there is nothing of its kind.
+          if (!had.json && !parts.has(`${n.split('.')[0]}.0`)) next.set(n, had)
+          else old.push(had.key)
+        }
+        for (const [n, list] of parts) {
           const had = this.#parts.get(n)
           const json = JSON.stringify(list)
-          if (had?.json === json || (had && !had.json && !list.length)) next.set(n, had)
+          if (had?.json === json) next.set(n, had)
           else {
             if (had) old.push(had.key)
-            if (!list.length) continue
             if (!still()) return false
             const key = `${PART}${n}/${this.#run}-${++this.#n}`
             // Before it is there: a writing that fails may have got through.
@@ -119,7 +143,7 @@ export class Keep {
           }
         }
         if (!still()) return false
-        await store.set(HEAD, { ...head, parts: Array.from({ length: PARTS }, (_, n) => next.get(n)?.key ?? null) })
+        await store.set(HEAD, { ...head, parts: [...next.values()].map((p) => p.key) })
       } catch {
         for (const key of written) this.#stray.add(key)
         if (!this.#warned) this.#o.warn('The list cannot be kept. It is read again after a restart.')

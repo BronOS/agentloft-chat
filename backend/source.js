@@ -14,7 +14,7 @@ import { Feed } from './feed.js'
 import { ChatError } from './http.js'
 import { spaceOf } from './ids.js'
 import { Keep } from './keep.js'
-import { background, CEILING, DAY, lanes, Latch, MINUTE, Pace } from './limit.js'
+import { background, CEILING, DAY, lanes, Latch, MINUTE, Pace, queues } from './limit.js'
 import { moved, planOf, review, settle } from './marking.js'
 import { isKept, isRead, itemOf, MAX, threadTime, unreadIn } from './model.js'
 import { Names } from './names.js'
@@ -41,6 +41,12 @@ const SOON_MS = 10_000
 const KEEP_AFTER_MS = 2_000
 const SHOW_EVERY_MS = 500
 export const MOST_IDS = 100
+/** Marks go to so many spaces at once. */
+const MARKS_AT_ONCE = 4
+/** Names that are kept: what is kept with them is one value, of 1 MiB at most. The others are asked for again. */
+const NAMES = 2_000
+/** After another text. */
+const TEXT_AGAIN_MS = 2_000
 const TEXT = { aMinute: 20, part: 10_000, all: 50_000 }
 /** The newest messages of an opened conversation. */
 const WHOLE = 100
@@ -77,10 +83,14 @@ export class Source {
   #keep
   #marks
   #names
-  #oneText = lanes(1)
+  #onePage = lanes(1)
   /** Marks of one space move the same read time, so one after another. */
-  #oneMark = lanes(1)
+  #inSpace = queues(MARKS_AT_ONCE)
+  /** Marks that nobody answered. */
+  #lost = 0
   #texts = []
+  /** The text of one is on its way to a program that asked. */
+  #texting = false
 
   /** Whose list this is: `undefined` before the first look at the account. */
   #owner
@@ -90,6 +100,8 @@ export class Source {
   #beat = 0
   #at = null
   #capped = false
+  /** Of some space not all is known back to the first day there is: too much was written in it. */
+  #partly = false
   /** Read for the first time, and not to the end yet. */
   #filling = false
   /** Why no look is made just now, until the next one goes well. @type {{ why: string, until: string } | null} */
@@ -131,8 +143,17 @@ export class Source {
     this.#feed = new Feed({ emit, time, state: { state: 'signedOut', text: '', at: null } })
     this.#marks = new Marks({
       send: (id, read, upTo) => {
-        const owner = this.#owner
-        return this.#oneMark(() => this.#send(id, read, upTo, owner))
+        const [owner, lost] = [this.#owner, this.#lost]
+        return this.#inSpace(spaceOf(id), async () => {
+          // One made before it got no answer: a hundred of them would take that long each.
+          if (this.#lost !== lost) throw new ChatError('network', 'Google Chat cannot be reached.')
+          try {
+            await this.#send(id, read, upTo, owner)
+          } catch (e) {
+            if (whyOf(e) === FAILED.network) this.#lost++
+            throw e
+          }
+        })
       },
       done: () => {},
       changed: (id) => [...this.#many].some((ids) => ids.has(id)) || this.#show(),
@@ -234,6 +255,10 @@ export class Source {
     return this.#feed.page(after)
   }
 
+  /**
+   * Marks what the list has. The contract names items by their ids alone: when a newer message came into the list and the caller has not
+   * heard of it yet, the mark goes over that one too. In a view it cannot (chats.js): there the page says what it has drawn.
+   */
   async setRead(args) {
     const { ids, read } = args ?? {}
     if (!Array.isArray(ids) || !ids.length || ids.length > MOST_IDS || !ids.every((i) => typeof i === 'string')) {
@@ -282,14 +307,19 @@ export class Source {
     if (this.#texts.length >= TEXT.aMinute) {
       throw this.#o.refusal('limited', `At most ${TEXT.aMinute} texts a minute.`, { retryMs: Math.ceil(this.#texts[0] + MINUTE - now) })
     }
+    // One at a time, and nobody waits in line: a caller may be gone when its turn comes.
+    if (this.#texting) throw this.#o.refusal('limited', 'One text is fetched at a time.', { retryMs: TEXT_AGAIN_MS })
+    this.#texting = true
     this.#texts.push(now)
     let doc
     try {
-      doc = await this.whole(id, there)
+      doc = await this.#own(() => this.#whole(id, this.#owner))
     } catch (e) {
       if (e?.kind === 'notFound' || e?.kind === 'cancelled') return null
       const [reason, text] = whyOf(e)
       throw this.#o.refusal('unavailable', text, { reason, ...(e?.retryMs ? { retryMs: e.retryMs } : {}) })
+    } finally {
+      this.#texting = false
     }
     // Switched off, signed out or answered meanwhile.
     if (!there()) return null
@@ -327,29 +357,29 @@ export class Source {
     }
   }
 
-  /** A conversation as its page shows it (document.js). `there`: whether it is still wanted once its turn has come. */
-  whole(id, there = () => true) {
+  /** A conversation as its page shows it (document.js). */
+  whole(id) {
     const owner = this.#owner
-    return this.#own(() =>
-      this.#oneText(async () => {
-        const how = { owner, ceiling: CEILING.text }
-        const space = this.#spaces.get(spaceOf(id))
-        const conv = space?.convs.get(id)
-        if (!conv || !there()) throw new ChatError('notFound', 'It is not in the list.')
-        const of = id === space.id ? { space: id } : { thread: id }
-        const answer = await this.#ask('messages', { ...of, size: WHOLE, deleted: true }, how)
-        if (!Array.isArray(answer?.messages ?? [])) throw new ChatError('bad', 'Google’s answer is no list.')
-        const raws = answer?.messages ?? []
-        const more = Boolean(answer?.nextPageToken)
-        // What a long thread is about says its first message.
-        const first = more && of.thread ? ((await this.#ask('messages', { ...of, size: 1, oldest: true }, how).catch(() => null))?.messages ?? []) : []
-        const met = this.#names.learn([...raws, ...first])
-        await this.#names.look(met, (name, args) => this.#ask(name, args, how)).catch(() => {})
-        if (this.#owner !== owner) throw cancelled()
-        const { title, place } = this.item(id) ?? {}
-        return documentOf({ space, conv, raws, first, more, title: title ?? '', place: place ?? '', me: this.#o.account.user, nameOf: (user) => this.#names.of(user) })
-      }),
-    )
+    return this.#own(() => this.#onePage(() => this.#whole(id, owner)))
+  }
+
+  async #whole(id, owner) {
+    const how = { owner, ceiling: CEILING.text }
+    const space = this.#spaces.get(spaceOf(id))
+    const conv = space?.convs.get(id)
+    if (!conv) throw new ChatError('notFound', 'It is not in the list.')
+    const of = id === space.id ? { space: id } : { thread: id }
+    const answer = await this.#ask('messages', { ...of, size: WHOLE, deleted: true }, how)
+    if (!Array.isArray(answer?.messages ?? [])) throw new ChatError('bad', 'Google’s answer is no list.')
+    const raws = answer?.messages ?? []
+    const more = Boolean(answer?.nextPageToken)
+    // What a long thread is about says its first message.
+    const first = more && of.thread ? ((await this.#ask('messages', { ...of, size: 1, oldest: true }, how).catch(() => null))?.messages ?? []) : []
+    const met = this.#names.learn([...raws, ...first])
+    await this.#names.look(met, (name, args) => this.#ask(name, args, how)).catch(() => {})
+    if (this.#owner !== owner) throw cancelled()
+    const { title, place } = this.item(id) ?? {}
+    return documentOf({ space, conv, raws, first, more, title: title ?? '', place: place ?? '', me: this.#o.account.user, nameOf: (user) => this.#names.of(user) })
   }
 
   /** The bytes of a file somebody put into a message. */
@@ -413,9 +443,10 @@ export class Source {
         if (Date.parse(item.time) > (item.read ? since.read : since.unread)) items.push(item)
       }
     }
-    items.sort((a, b) => Number(a.read) - Number(b.read) || (a.time < b.time ? 1 : -1))
+    items.sort((a, b) => (a.time < b.time ? 1 : -1))
     this.#capped = items.length > MOST
-    this.#feed.set(items.slice(0, MOST))
+    this.#partly = [...this.#spaces.values()].some((s) => ms(s.from) > since.unread)
+    this.#feed.set(items.slice(0, MOST).sort((a, b) => Number(a.read) - Number(b.read)))
     this.#unkept = true
     this.#keepLatch.wake()
     this.#o.chats?.shown()
@@ -443,7 +474,8 @@ export class Source {
     if (stop) return { ...line('error', stop.title, stop.why), ...(this.#trouble ? { until: this.#trouble.until } : {}) }
     if (s.state === 'waiting') return line('ok', waiting, 'waiting')
     if (p) return line('ok', p.title, p.why)
-    return line('ok', this.#filling || !at ? 'Reading your chats for the first time.' : this.#capped ? 'Only the newest 1,000 are here.' : '')
+    if (this.#filling || !at) return line('ok', 'Reading your chats for the first time.')
+    return line('ok', this.#capped ? 'Only the newest 1,000 are here.' : this.#partly ? 'Of some busy spaces only the newest messages are looked at.' : '')
   }
 
   /** No look for so long: it is said, with the time of the next one. */
@@ -479,7 +511,7 @@ export class Source {
     this.#spaces.clear()
     this.#names.clear()
     this.#at = null
-    this.#capped = this.#filling = this.#unkept = this.#anew = false
+    this.#capped = this.#partly = this.#filling = this.#unkept = this.#anew = false
     this.#failed = this.#due = this.#looks = this.#allAt = this.#textsAt = 0
     if (!this.#pace.held()) this.#trouble = null
     this.#feed.set([])
@@ -716,7 +748,7 @@ export class Source {
     const still = () => this.#owner === owner && this.#o.account.owner === owner
     const all = [...this.#spaces.values()]
     const people = new Set(all.flatMap((s) => [...s.people, ...[...s.convs.values()].map((c) => c.last.user)]))
-    const head = { owner, list: this.#feed.list, names: this.#names.kept(people), at: this.#at, texts: this.#textsAt, filling: this.#filling, minute: this.#minute() }
+    const head = { owner, list: this.#feed.list, names: this.#names.kept(people).slice(0, NAMES), at: this.#at, texts: this.#textsAt, filling: this.#filling, minute: this.#minute() }
     const entries = all.map(({ wrote: _, convs, ...s }) => ({ ...s, convs: [...convs.values()] }))
     if (!(await this.#keep.save(head, entries, still)) && still()) this.#unkept = true
   }

@@ -3,6 +3,10 @@
 
 const TAGS = new Set('p br strong em s u code pre ul li blockquote'.split(' '))
 
+/** Whether the one of the message before goes on, so that their name stands once: by who Google says it is, for a name is anybody's. */
+export const goesOn = (before, m) =>
+  Boolean(before?.by) && before.by === m.by && before.app === m.app && before.who === m.who && new Date(m.time) - new Date(before.time) < 5 * 60_000
+
 /**
  * @param {any[]} nodes @param {(el: HTMLElement, href: string) => void} link gives an element that leads somewhere its keys
  * @returns {DocumentFragment}

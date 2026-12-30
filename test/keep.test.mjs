@@ -131,3 +131,24 @@ test('writings that fail leave no more behind than one of them, are said once, a
   assert.equal(r.store.data.size, kept)
   assert.ok((await keep(r).load('O')).entries.every((e) => e.n === 'last'))
 })
+
+test('entries that are too large together are kept in more parts, and those go again when they are small', async () => {
+  const r = rig()
+  const k = keep(r)
+  // Of 50 to 500 KB each, as spaces with many threads are: about 20 MB, far more than 16 values hold.
+  const all = Array.from({ length: 80 }, (_, i) => ({ id: `spaces/${i}`, title: '\u4e2d'.repeat(17_000 * (1 + (i % 10))) }))
+  assert.equal(await k.save({ owner: 'O' }, all, always), true)
+  assert.deepEqual(r.warned, [])
+  const { entries: got } = await keep(r).load('O')
+  assert.deepEqual(got.map((e) => [e.id, e.title.length]).sort(), all.map((e) => [e.id, e.title.length]).sort())
+  assert.ok([...r.store.data.values()].every((v) => Buffer.byteLength(v) < 1_048_576))
+  // Another start writes no part again that is the same.
+  const next = keep(r)
+  await next.load('O')
+  r.store.did = []
+  await next.save({ owner: 'O' }, all, always)
+  assert.deepEqual(r.store.did, ['set list'])
+  await next.save({ owner: 'O' }, all.map((e) => ({ ...e, title: 'x' })), always)
+  assert.equal([...r.store.data.keys()].filter((x) => x.startsWith('part/')).length, new Set([...r.store.data.keys()].map((x) => x.split('/')[1]?.split('.')[0]).filter(Boolean)).size)
+  assert.equal((await keep(r).load('O')).entries.length, 80)
+})

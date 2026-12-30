@@ -202,8 +202,10 @@ export class Chat {
     const thread = /^thread\.name = (.+)$/.exec(q.get('filter') ?? '')?.[1]
     let all = s.messages.filter((m) => (!thread || m.thread.name === thread) && (q.get('showDeleted') === 'true' || !m.deleteTime))
     if (q.get('orderBy') === 'createTime DESC') all = all.toReversed()
+    const from = Number(q.get('pageToken') ?? 0)
     const size = Math.min(Number(q.get('pageSize') ?? 25), 1_000, this.pageSize)
-    return json(200, { ...(all.length ? { messages: all.slice(0, size) } : {}), ...(all.length > size ? { nextPageToken: 'more' } : {}) })
+    const messages = all.slice(from, from + size)
+    return json(200, { ...(messages.length ? { messages } : {}), ...(all.length > from + size ? { nextPageToken: String(from + size) } : {}) })
   }
 
   #search({ filter, pageSize }) {

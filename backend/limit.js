@@ -152,6 +152,18 @@ export function lanes(n) {
   }
 }
 
+/** Runs what has the same key one after another, and of all at most `n` at once. */
+export function queues(n) {
+  const room = lanes(n)
+  const last = new Map()
+  return (key, work) => {
+    const done = (last.get(key) ?? Promise.resolve()).then(() => room(work))
+    const over = done.catch(() => {}).then(() => last.get(key) === over && last.delete(key))
+    last.set(key, over)
+    return done
+  }
+}
+
 /**
  * Runs what a handler asks for as the plugin's own work. A handler's calls to agentloft end with the call it answers, which its
  * caller may give up; a mark on its way to Google, or a list to be kept, must not. So make it where no handler runs.

@@ -4,8 +4,8 @@
 // - Its messages are read when it is opened, again when a look finds something new in it, and with each look while a page shows them,
 //   for one that was edited or deleted moves nothing in the list. They are in memory
 //   alone, while a page shows them and for some minutes after, so that opening it again or moving it costs nothing. None is ever kept.
-// - What is shown stays shown when it can no longer be read, and the page says why. But for one thing: the messages of an account that
-//   was signed out, or of another one, are gone here at once.
+// - What is shown stays shown while Google cannot be asked, and the page says why. What the person has no access to any more is gone here at
+//   once: a conversation that Google does not give or that left the list, and all of an account that was signed out, or is another.
 
 import { whyFailed } from './account.js'
 import { itemText } from './document.js'
@@ -21,6 +21,8 @@ const KEEP = 5
 const FRESH_MS = 50 * MINUTE
 /** One that could not be read is tried again by itself no sooner. */
 const AGAIN_MS = MINUTE
+/** An agent waits so long for the messages as they are now. */
+const TEXT_MS = 5_000
 
 const GONE = {
   why: 'gone',
@@ -109,9 +111,13 @@ export class Chats {
   async text(id, owner = this.#o.account.owner) {
     const e = this.#open.get(keyOf(owner, id)) ?? this.#entry(id, owner)
     if (this.#notIn(e)) throw new Error(this.#notIn(e).title)
-    if (!e.doc) await this.#load(e)
-    if (!e.doc || this.#notIn(e)) throw new Error(e.trouble?.title ?? 'The conversation could not be read.')
-    return itemText(e.doc)
+    // Something may have been deleted since it was read, or the person may be in it no longer.
+    let giveUp
+    const late = new Promise((go) => (giveUp = this.#o.time.after(TEXT_MS, () => go(true))))
+    const old = (await Promise.race([this.#load(e), late])) || e.trouble
+    giveUp()
+    if (!e.doc || this.#notIn(e)) throw new Error(this.#notIn(e)?.title ?? e.trouble?.title ?? 'The conversation could not be read.')
+    return `${old ? `(Google Chat could not be asked just now. This is from ${e.readTime}.)\n\n` : ''}${itemText(e.doc)}`
   }
 
   /**
@@ -163,9 +169,11 @@ export class Chats {
   shown() {
     for (const e of this.#open.values()) {
       if (this.#notIn(e)) continue
+      const there = Boolean(this.#o.source().item(e.id))
+      if (e.doc && !there) this.#lose(e, GONE)
       if (this.#follow(e)) this.#tell(e)
       this.#label(e)
-      if (e.trouble?.again && this.#pagesOf(e).length && this.#o.time.steady() - e.failedAt >= AGAIN_MS) void this.#load(e)
+      if ((e.trouble === GONE ? there : e.trouble?.again) && this.#pagesOf(e).length && this.#o.time.steady() - e.failedAt >= AGAIN_MS) void this.#load(e)
     }
   }
 
@@ -220,6 +228,13 @@ export class Chats {
     return account.owner === e.owner ? null : NOT_IN.other
   }
 
+  /** Nothing of it is shown or given any more. */
+  #lose(e, trouble) {
+    Object.assign(e, { doc: null, trouble, failedAt: this.#o.time.steady() })
+    e.pictures.clear()
+    this.#tell(e)
+  }
+
   #load(e) {
     return (e.loading ??= this.#read(e))
   }
@@ -236,12 +251,15 @@ export class Chats {
       e.active = this.#o.source().item(e.id)?.active
       const doc = await this.#o.source().whole(e.id)
       if (signal.aborted) return
-      if (doc.messages.length) Object.assign(e, { doc, readAt: this.#o.time.steady(), trouble: null })
-      else e.trouble = GONE
+      if (doc.messages.length) {
+        const readTime = `${new Date(this.#o.time.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+        Object.assign(e, { doc, readAt: this.#o.time.steady(), readTime, trouble: null })
+      } else this.#lose(e, GONE)
     } catch (err) {
       if (signal.aborted) return
       e.failedAt = this.#o.time.steady()
       e.trouble = err?.kind === 'notFound' ? GONE : wordsFor(whyFailed(err) ?? 'odd')
+      if (e.trouble === GONE || err?.kind === 'refused') this.#lose(e, e.trouble)
     } finally {
       e.loading = null
       if (!signal.aborted) {
@@ -296,7 +314,7 @@ export class Chats {
     const now = this.#o.time.steady()
     return {
       state: 'ready',
-      notice: e.trouble === GONE ? { ...GONE, text: `${GONE.text} Below is what it said when it was last read.` } : notice,
+      notice,
       kept: KEPT[e.kept] ?? '',
       upTo: e.doc.upTo,
       title,

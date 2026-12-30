@@ -6,7 +6,7 @@ import { clean, cut } from './clean.js'
 import { treeOf } from './format.js'
 import { isUser } from './ids.js'
 import { isRead, listOf, messageFrom, uriOf, whoOf } from './model.js'
-import { textOf } from './saying.js'
+import { apart, textOf } from './saying.js'
 import { after, byTime, iso } from './stamp.js'
 
 /** What goes to the page in one message is 1 MiB at most: all of a conversation is one, and its oldest messages give way. */
@@ -57,6 +57,7 @@ export function documentOf({ space, conv, raws, first, more, title, place, me, n
     const quoted = typeof snapshot?.sender === 'string' ? snapshot.sender : snapshot?.sender?.name
     return {
       id: m.part,
+      by: m.user,
       who: whoOf(m, nameOf) || 'Somebody',
       mine: m.user !== '' && m.user === me,
       app: m.bot,
@@ -78,7 +79,7 @@ export function documentOf({ space, conv, raws, first, more, title, place, me, n
       shown = one(m)
     } catch {
       // One message nobody can read leaves the others.
-      shown = { id: m.part, who: whoOf(m, nameOf) || 'Somebody', mine: m.user === me, app: m.bot, time: iso(m.at), edited: false, deleted: false, quote: null, tree: ['This message cannot be shown.'], pictures: [], files: [], more: 0 }
+      shown = { id: m.part, by: m.user, who: whoOf(m, nameOf) || 'Somebody', mine: m.user === me, app: m.bot, time: iso(m.at), edited: false, deleted: false, quote: null, tree: ['This message cannot be shown.'], pictures: [], files: [], more: 0 }
     }
     room -= bytes(JSON.stringify(shown))
     if (room < 0 && messages.length) {
@@ -105,13 +106,19 @@ export function documentOf({ space, conv, raws, first, more, title, place, me, n
   }
 }
 
-/** What one message says, as text. Names of what is attached stand in brackets, and a line of the writer's that looks so does not. */
+/** Words of the writer's that look like what `wordsOf` says of files, wherever they stand and whatever bracket it is. */
+const LIKE_FILES = /[[\uff3b\u3010\u3014\u27e6\u2772](?=\s*(?:picture\s*:|file(?:\s+in\s+google\s+drive)?\s*:|\d+\s+more\s+files))/gi
+const unlike = (text) => text.replace(LIKE_FILES, '(')
+/** A name that stands in brackets of ours has none of its own. */
+const plain = (name) => name.replace(/\[/g, '(').replace(/\]/g, ')')
+
+/** What one message says, as text. Names of what is attached stand in brackets, and nothing of the writer's looks so. */
 function wordsOf(m) {
   if (m.deleted) return ''
-  const own = textOf(m.tree).replace(/^\[(?=\s*(?:picture|file|\d+ more)\b)/gim, '(')
-  const named = [...m.pictures.map((p) => `[picture: ${p.name}]`), ...m.files.map((f) => `[file${f.drive ? ' in Google Drive' : ''}: ${f.name}]`)]
+  const own = unlike(textOf(m.tree))
+  const named = [...m.pictures.map((p) => `[picture: ${plain(p.name)}]`), ...m.files.map((f) => `[file${f.drive ? ' in Google Drive' : ''}: ${plain(f.name)}]`)]
   if (m.more) named.push(`[${m.more} more files]`)
-  return [m.quote ? `> ${m.quote.who ? `${m.quote.who}: ` : ''}${m.quote.text}` : '', own, ...named].filter(Boolean).join('\n')
+  return [m.quote ? `> ${unlike(apart(`${m.quote.who ? `${m.quote.who}: ` : ''}${m.quote.text}`))}` : '', own, ...named].filter(Boolean).join('\n')
 }
 
 /** For `content` of the feed's contract: all messages, the oldest first; the first one and the newest stay when it is too long. */
