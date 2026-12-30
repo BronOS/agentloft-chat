@@ -217,10 +217,16 @@ test('a thread in a tab: a mention, a link that says where it goes, and ones tha
   await expect(news).toContainText('A new message from Lena Fischer', LOOK)
   expect(await f.evaluate(() => scrollY)).toBe(0)
   await shots(page, '4-a-new-one')
+  // Marked now, that one stays unread: it was not before the person yet.
+  await header(page, 'Mark read').click()
+  await page.waitForTimeout(1_500)
+  await expect(header(page, 'Mark read')).toBeEnabled()
   await news.getByRole('button', { name: 'Show it' }).click()
   await expect(bubble(page, 'It is renewed by itself')).toBeInViewport()
   await expect(news).toBeEmpty()
   await expect(bubble(page, 'It is renewed by itself')).toBeFocused()
+  await header(page, 'Mark read').click()
+  await expect(header(page, 'Mark unread')).toBeVisible()
   // The same way from the top of the page, by keyboard.
   await f.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
   await chat(page).getByRole('button', { name: 'Go to the newest message' }).press('Enter')

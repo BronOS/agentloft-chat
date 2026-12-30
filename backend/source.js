@@ -14,9 +14,9 @@ import { Feed } from './feed.js'
 import { ChatError } from './http.js'
 import { spaceOf } from './ids.js'
 import { Keep } from './keep.js'
-import { background, CEILING, DAY, lanes, Latch, MINUTE, Pace, queues } from './limit.js'
+import { background, CEILING, DAY, deadline, lanes, Latch, MINUTE, Pace, queues } from './limit.js'
 import { moved, planOf, review, settle } from './marking.js'
-import { isKept, isRead, itemOf, MAX, threadTime, unreadIn } from './model.js'
+import { isKept, isRead, itemOf, lineOf, MAX, messageFrom, NO_START, threadTime, unreadIn } from './model.js'
 import { Names } from './names.js'
 import { poll } from './poll.js'
 import { Marks } from './readstate.js'
@@ -43,6 +43,8 @@ const SHOW_EVERY_MS = 500
 export const MOST_IDS = 100
 /** Marks go to so many spaces at once. */
 const MARKS_AT_ONCE = 4
+/** Inbox waits a minute for its marks. */
+const MARKS_MS = 50_000
 /** Names that are kept: what is kept with them is one value, of 1 MiB at most. The others are asked for again. */
 const NAMES = 2_000
 /** After another text. */
@@ -86,8 +88,8 @@ export class Source {
   #onePage = lanes(1)
   /** Marks of one space move the same read time, so one after another. */
   #inSpace = queues(MARKS_AT_ONCE)
-  /** Marks that nobody answered. */
-  #lost = 0
+  /** By space: how many marks nobody answered. */
+  #lost = new Map()
   #texts = []
   /** The text of one is on its way to a program that asked. */
   #texting = false
@@ -108,6 +110,9 @@ export class Source {
   #trouble = null
 
   #looks = 0
+  /** Spaces that could not be read, by id: in which of all looks the last time. */
+  #failedIn = new Map()
+  #count = 0
   #allAt = 0
   /** When all messages were read, by the wall clock, over a restart too. */
   #textsAt = 0
@@ -142,15 +147,18 @@ export class Source {
     this.#names = new Names(() => time.now(), () => ({ id: account.user, name: clean(account.name, MAX.name) }))
     this.#feed = new Feed({ emit, time, state: { state: 'signedOut', text: '', at: null } })
     this.#marks = new Marks({
-      send: (id, read, upTo) => {
-        const [owner, lost] = [this.#owner, this.#lost]
-        return this.#inSpace(spaceOf(id), async () => {
-          // One made before it got no answer: a hundred of them would take that long each.
-          if (this.#lost !== lost) throw new ChatError('network', 'Google Chat cannot be reached.')
+      send: (id, read, upTo, signal) => {
+        const [owner, space] = [this.#owner, spaceOf(id)]
+        const lost = this.#lost.get(space)
+        return this.#inSpace(space, async () => {
+          const late = () => new ChatError('network', 'Google Chat did not answer in time.')
+          // One of the same space, made before, got no answer: each of many would take that long.
+          if (signal?.aborted || this.#lost.get(space) !== lost) throw late()
           try {
-            await this.#send(id, read, upTo, owner)
+            await this.#send(id, read, upTo, owner, signal)
           } catch (e) {
-            if (whyOf(e) === FAILED.network) this.#lost++
+            if (signal?.aborted) throw late()
+            if (whyOf(e) === FAILED.network) this.#lost.set(space, (lost ?? 0) + 1)
             throw e
           }
         })
@@ -271,10 +279,13 @@ export class Source {
     const all = [...new Set(ids)].sort((a, b) => at(a) - at(b))
     const many = new Set(all)
     this.#many.add(many)
-    const marking = all.map((id) => this.mark(id, read))
+    const { signal, done } = deadline(this.#o.time, MARKS_MS)
+    // One that waits for its turn hears of that only then.
+    const late = new Promise((go) => signal.addEventListener('abort', () => go({ reason: FAILED.network[0], text: FAILED.network[1] })))
+    const marking = all.map((id) => Promise.race([this.mark(id, read, undefined, signal), late]))
     // They all are on their way by now: once they show, and once they are settled.
     await this.#own(() => this.#show())
-    const failed = await Promise.all(marking).finally(() => this.#many.delete(many))
+    const failed = await Promise.all(marking).finally(() => (done(), this.#many.delete(many)))
     this.#show()
     return { done: all.filter((_, i) => !failed[i]), refused: all.flatMap((id, i) => (failed[i] ? [{ id, ...failed[i] }] : [])) }
   }
@@ -283,10 +294,10 @@ export class Source {
    * Marks a conversation up to `upTo`, the newest message the person saw, which is the one in the list when nobody says it. Answers
    * null, or { reason, text } when it was refused.
    */
-  async mark(id, read, upTo = this.#conv(id)?.last.at) {
+  async mark(id, read, upTo = this.#conv(id)?.last.at, signal) {
     try {
       if (!upTo) throw new ChatError('notFound', 'It is not in the list.')
-      await this.#own(() => this.#marks.set(id, read, upTo))
+      await this.#own(() => this.#marks.set(id, read, upTo, signal))
       return null
     } catch (e) {
       // Google may have taken it all the same.
@@ -357,29 +368,49 @@ export class Source {
     }
   }
 
-  /** A conversation as its page shows it (document.js). */
-  whole(id) {
+  /**
+   * A conversation as its page shows it (document.js), also one that is not in the list: it may be too old for it, or many newer ones may
+   * have come. `was`: what the page shows now.
+   */
+  whole(id, was) {
     const owner = this.#owner
-    return this.#own(() => this.#onePage(() => this.#whole(id, owner)))
+    return this.#own(() => this.#onePage(() => this.#whole(id, owner, was)))
   }
 
-  async #whole(id, owner) {
+  /** Whether the list is what Google has: what is not in it then is not listed. */
+  get isRead() {
+    return Boolean(this.#at) && !this.#filling
+  }
+
+  async #whole(id, owner, was) {
     const how = { owner, ceiling: CEILING.text }
-    const space = this.#spaces.get(spaceOf(id))
-    const conv = space?.convs.get(id)
-    if (!conv) throw new ChatError('notFound', 'It is not in the list.')
+    const space = this.#spaces.get(spaceOf(id)) ?? { id: spaceOf(id), read: '', uri: was?.uri ?? '' }
+    // Nobody knows what is read in one that is not listed: nothing in it is said to be new.
+    const conv = space.convs?.get(id) ?? { id, last: { at: '' }, top: '', reply: '', asks: '' }
     const of = id === space.id ? { space: id } : { thread: id }
     const answer = await this.#ask('messages', { ...of, size: WHOLE, deleted: true }, how)
     if (!Array.isArray(answer?.messages ?? [])) throw new ChatError('bad', 'Google’s answer is no list.')
     const raws = answer?.messages ?? []
     const more = Boolean(answer?.nextPageToken)
     // What a long thread is about says its first message.
-    const first = more && of.thread ? ((await this.#ask('messages', { ...of, size: 1, oldest: true }, how).catch(() => null))?.messages ?? []) : []
+    const first = more && of.thread ? ((await this.#ask('messages', { ...of, size: 1, oldest: true, deleted: true }, how).catch(() => null))?.messages ?? []) : []
     const met = this.#names.learn([...raws, ...first])
     await this.#names.look(met, (name, args) => this.#ask(name, args, how)).catch(() => {})
     if (this.#owner !== owner) throw cancelled()
-    const { title, place } = this.item(id) ?? {}
-    return documentOf({ space, conv, raws, first, more, title: title ?? '', place: place ?? '', me: this.#o.account.user, nameOf: (user) => this.#names.of(user) })
+    const nameOf = (user) => this.#names.of(user)
+    let start = ''
+    if (of.thread && (first.length || !more)) {
+      const root = [...raws, ...first].map(messageFrom).find((m) => m && !m.reply && !m.deleted)
+      start = root ? lineOf(root, nameOf, MAX.title, true) : ''
+      // It was edited or deleted since the list was made: that has its words too.
+      const listed = this.#conv(id)
+      if (listed && listed.title !== start) {
+        Object.assign(listed, root ? { title: start } : NO_START)
+        this.#show()
+      }
+    }
+    const { title, place } = this.item(id) ?? { title: start || (of.thread ? '' : was?.title), place: was?.place }
+    return documentOf({ space, conv, raws, first, more, title: title || 'Conversation', place: place ?? '', me: this.#o.account.user, nameOf })
   }
 
   /** The bytes of a file somebody put into a message. */
@@ -394,8 +425,8 @@ export class Source {
     return this.#spaces.get(spaceOf(id))?.convs.get(id)
   }
 
-  async #send(id, read, upTo, owner) {
-    const how = { owner, ceiling: CEILING.mark }
+  async #send(id, read, upTo, owner, signal) {
+    const how = { owner, ceiling: CEILING.mark, signal }
     const at = () => {
       const space = this.#spaces.get(spaceOf(id))
       const conv = space?.convs.get(id)
@@ -515,6 +546,8 @@ export class Source {
     this.#failed = this.#due = this.#looks = this.#allAt = this.#textsAt = 0
     if (!this.#pace.held()) this.#trouble = null
     this.#feed.set([])
+    this.#lost.clear()
+    this.#failedIn.clear()
     // In the storage too, whatever comes next.
     void this.#own(() => this.#keep.drop())
   }
@@ -548,9 +581,24 @@ export class Source {
     this.#names.take(head.names)
     this.#at = typeof head.at === 'string' ? head.at : null
     this.#textsAt = Number(head.texts) || 0
-    for (const s of entries.filter(isKept)) this.#spaces.set(s.id, { ...s, convs: new Map(s.convs.map((c) => [c.id, c])) })
+    this.#add(entries)
     this.#show()
     this.#unkept = false
+  }
+
+  /** Spaces as they were kept. Of one that is here already it has only the marks that Google does not have. */
+  #add(entries) {
+    for (const s of entries.filter(isKept)) {
+      const here = this.#spaces.get(s.id)
+      if (!here) this.#spaces.set(s.id, { ...s, convs: new Map(s.convs.map((c) => [c.id, c])) })
+      else {
+        for (const { id, mark } of s.convs) {
+          const conv = here.convs.get(id)
+          if (mark && conv && !conv.mark) conv.mark = mark
+        }
+        review(here)
+      }
+    }
   }
 
   // Looking
@@ -584,6 +632,7 @@ export class Source {
       if (mine.signal.aborted) throw cancelled()
     }
     this.#anew = false
+    this.#count++
     // This one is under way: what wants another from here on says so.
     this.#due = Infinity
     try {
@@ -621,13 +670,16 @@ export class Source {
           },
           got: (space, beat) => {
             here()
+            this.#failedIn.delete(space.id)
             this.#got(space, beat)
             // Not after each space: a full list would be an event for every one.
             if (time.steady() - shown < SHOW_EVERY_MS) return
             this.#show()
             shown = time.steady()
           },
+          failedIn: (id) => this.#failedIn.get(id) ?? 0,
           failed: (id) => {
+            this.#failedIn.set(id, this.#count)
             const had = this.#spaces.get(id)
             if (had) had.stale = true
           },
@@ -746,6 +798,14 @@ export class Source {
     if (!owner || !this.#unkept) return
     this.#unkept = false
     const still = () => this.#owner === owner && this.#o.account.owner === owner
+    // What could not be read at the start may be by now.
+    const rest = await this.#keep.rest()
+    if (!still()) return
+    if (rest.length) {
+      this.#add(rest)
+      this.#show()
+      this.#unkept = false
+    }
     const all = [...this.#spaces.values()]
     const people = new Set(all.flatMap((s) => [...s.people, ...[...s.convs.values()].map((c) => c.last.user)]))
     const head = { owner, list: this.#feed.list, names: this.#names.kept(people).slice(0, NAMES), at: this.#at, texts: this.#textsAt, filling: this.#filling, minute: this.#minute() }

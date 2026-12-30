@@ -16,7 +16,7 @@ export class Marks {
   #o
 
   /**
-   * @param {{ send: (id: string, read: boolean, upTo?: string) => Promise<void>, done: (id: string, read: boolean) => void,
+   * @param {{ send: (id: string, read: boolean, upTo?: string, signal?: AbortSignal) => Promise<void>, done: (id: string, read: boolean) => void,
    *   changed: (id: string) => void }} o `send` marks at Google; `done` is told what Google took, before `changed`
    */
   constructor(o) {
@@ -38,7 +38,7 @@ export class Marks {
   }
 
   /** Marks a conversation, at once here and then at Google. `upTo`: the newest message the person saw, when that is known. Rejects as `send` does. */
-  async set(id, read, upTo) {
+  async set(id, read, upTo, signal) {
     const mine = { read }
     const open = this.#open.get(id) ?? { left: [], line: Promise.resolve() }
     this.#open.set(id, open)
@@ -46,7 +46,7 @@ export class Marks {
     this.#o.changed(id)
     const sent = open.line.then(() => {
       if (this.#open.get(id) !== open) throw new ChatError('cancelled', 'The account changed meanwhile.')
-      return this.#o.send(id, read, upTo)
+      return this.#o.send(id, read, upTo, signal)
     })
     open.line = sent.catch(() => {})
     let ok = false

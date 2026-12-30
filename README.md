@@ -19,8 +19,8 @@ from a folder for working on it.
 - Unread ones are listed for 30 days, read ones for as long as "How far back" says.
 - A conversation you open shows its newest message first in view: who wrote what and when, links, formatting, what was edited or deleted.
   Pictures that were put into Google Chat are shown. Other files are listed by name: open the conversation in Google Chat for them.
-- Of a space with thousands of messages a month only the newest 2,000 are looked at, and of all conversations the newest 1,000 are listed. Inbox says
-  so then.
+- Of a space with thousands of messages a month only the newest 2,000 are looked at, and of all conversations the newest 1,000 are listed, of
+  one space the newest 150 threads. Inbox says so then. One that you have open goes on when it leaves the list, but cannot be marked.
 - Reactions, and pictures that an app or a GIF takes from the web, are not shown.
 
 ## Marks

@@ -11,7 +11,7 @@
 
 import { ChatError, ofOne } from './http.js'
 import { isSpace, spaceOf } from './ids.js'
-import { conversationsOf, isUnread, listOf, messageFrom, spaceFrom, threadTime } from './model.js'
+import { conversationsOf, isUnread, listOf, messageFrom, NO_START, spaceFrom, threadTime } from './model.js'
 import { after, byTime, ms, nanos, stamp } from './stamp.js'
 
 const PAGES = 5
@@ -36,8 +36,9 @@ const bad = () => new ChatError('bad', 'Google’s answer is no list.')
  * @param {{
  *   ask: (name: string, args?: object) => Promise<any>, since: number, me: string, all: boolean, anew: boolean, texts?: boolean,
  *   names: import('./names.js').Names,
- *   box: { get(id: string): any, listed(spaces: Map<string, any>): void, beat(): number, got(space: any, beat: number): void, failed(id: string): void },
+ *   box: { get(id: string): any, listed(spaces: Map<string, any>): void, beat(): number, got(space: any, beat: number): void, failed(id: string): void, failedIn(id: string): number },
  * }} o `since`: what is older is not looked at, in ms; `all`: also the read times of spaces where nothing seems to have happened;
+ *   `box.failedIn`: in which look a space could not be read the last time, 0 for one that could be or was not tried;
  *   `texts`: also their messages, for what was edited or deleted; `anew`: all of it
  */
 export async function poll({ ask, since, me, all, anew, texts = false, names, box }) {
@@ -55,8 +56,8 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
     const had = box.get(s.id)
     return !had || all || anew || had.stale || had.short || had.active !== s.active || hits.has(s.id) || [...had.convs.values()].some((c) => c.mark || isUnread(had, c))
   })
-  // Those that could not be read the last time come last, or a few of them would keep the others away.
-  todo.sort((a, b) => Boolean(box.get(a.id)?.stale) - Boolean(box.get(b.id)?.stale) || byTime(b.active, a.active))
+  // Those that could not be read come last, the latest at the end, or a few of them would keep the others away for ever.
+  todo.sort((a, b) => box.failedIn(a.id) - box.failedIn(b.id) || byTime(b.active, a.active))
   await readAll(todo)
 
   async function everySpace() {
@@ -126,9 +127,12 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
     const unread = had && [...had.convs.values()].some((c) => isUnread(had, c))
     let space = { ...s, read, from: had?.from ?? '', to: had?.to ?? '', short: false, people: had?.people ?? [], convs: had?.convs ?? new Map(), stale: false }
     space.lag = had?.lag
+    /** Since when each message was asked for just now, to see what was deleted; null for not. */
+    let looked = null
     if (!had || had.stale || had.short || had.active !== s.active || found.length || anew || texts || (all && unread)) {
       const known = had?.to && !had.short && !anew && !texts ? had.to : ''
       const { messages, from, to, short } = await readBack(s, after(known, start) ? known : start)
+      if (anew || texts) looked = from
       const raws = [...messages, ...found]
       await named(raws)
       const whole = conversationsOf(space, raws, { me, from, nameOf: (id) => names.of(id) })
@@ -147,7 +151,7 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
     space.convs = new Map(rest.slice(0, THREADS).map((c) => [c.id, { ...c }]))
     for (const conv of space.convs.values()) {
       if (stop) throw stop
-      if (conv.id !== s.id) await readThread(space, conv, had?.convs.get(conv.id))
+      if (conv.id !== s.id) await readThread(space, conv, had?.convs.get(conv.id), looked)
     }
     return space
   }
@@ -172,15 +176,20 @@ export async function poll({ ask, since, me, all, anew, texts = false, names, bo
     }
   }
 
-  async function readThread(space, conv, had) {
-    if (conv.top === undefined) {
+  async function readThread(space, conv, had, looked) {
+    if (conv.first === undefined || (looked !== null && conv.first && after(looked, conv.first))) {
       const first = await one('messages', { thread: conv.id, size: 1, oldest: true })
       const raws = listOf(first?.messages)
       await named(raws)
       // Of a thread that began before the person came, or whose first message was deleted, nobody says more.
       const start = conversationsOf({ ...space, convs: new Map() }, raws, { me: '', from: '', nameOf: (id) => names.of(id) }).get(conv.id)
       const mine = messageFrom(raws[0])?.user === me
-      Object.assign(conv, start?.top ? { top: mine ? '' : start.top, title: start.title } : { top: '', title: '' })
+      if (first) Object.assign(conv, start?.first ? { first: start.first, top: mine ? '' : start.top, title: start.title } : NO_START)
+      else {
+        conv.top ??= ''
+        conv.title ??= ''
+        space.stale = true
+      }
     }
     if (!conv.reply) return
     if (had?.r !== undefined && had.reply === conv.reply && !had.mark && !isUnread(space, conv) && !anew && !(all && had.r)) return

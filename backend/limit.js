@@ -152,6 +152,20 @@ export function lanes(n) {
   }
 }
 
+/** A signal that is aborted in `ms`, and how to give it up. */
+export function deadline(time, ms) {
+  const over = new AbortController()
+  const until = time.steady() + ms
+  let giveUp
+  const look = () => {
+    const left = until - time.steady()
+    if (left > 0) giveUp = time.after(left, look)
+    else over.abort()
+  }
+  look()
+  return { signal: over.signal, done: () => giveUp?.() }
+}
+
 /** Runs what has the same key one after another, and of all at most `n` at once. */
 export function queues(n) {
   const room = lanes(n)

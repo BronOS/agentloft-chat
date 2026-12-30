@@ -29,6 +29,8 @@ export const MAX = { title: 300, preview: 400, name: 120, address: 254, place: 1
 const LONGEST = 4_000
 
 const DELETED = 'Message deleted'
+/** Of a thread whose first message is not there. */
+export const NO_START = { first: '', top: '', title: '' }
 
 /** A space as it is kept, without its conversations; null for what is none. */
 export function spaceFrom(s) {
@@ -120,7 +122,8 @@ export const keyOf = (space, message) => (space.threaded && message.thread ? mes
 /**
  * The conversations of a space from its newest messages, over what was known of them: a Map by id. Of each:
  * - `last`: the newest message of somebody else: { part, at, user, bot, who, address, text, reply }; one without any is left out;
- * - `top`: when its first message came, if somebody else wrote it; '' if not; missing when nobody knows, for it is not among these;
+ * - `first`: when a thread's first message came; '' for one that was deleted, or that nobody gives; missing when nobody knows yet, for it is
+ *   not among these; `top`: the same when somebody else wrote it, else '';
  * - `reply`, `asks`, `named`: when the newest reply came, the newest that names the person or everybody, and the newest that
  *   names the person, in it all;
  * - `title`: the first line of a thread's first message; `r`: the thread's read time, as Google said last, `null` for one the person
@@ -163,8 +166,10 @@ export function conversationsOf(space, raws, { me, from, nameOf }) {
     }
     if (thread) {
       const start = all.find((m) => !m.reply)
-      if (start) Object.assign(conv, { top: start.user === me ? '' : start.at, title: lineOf(start, nameOf, MAX.title, true) })
-      else if (had?.top !== undefined) Object.assign(conv, { top: had.top, title: had.title })
+      if (start) Object.assign(conv, { first: start.at, top: start.user === me ? '' : start.at, title: lineOf(start, nameOf, MAX.title, true) })
+      // It belongs among these and is not: it was deleted, and its words go too.
+      else if (had?.first && !older(had.first)) Object.assign(conv, NO_START)
+      else if (had?.first !== undefined) Object.assign(conv, { first: had.first, top: had.top, title: had.title })
       if (had?.r !== undefined) conv.r = had.r
     }
     if (had?.mark) conv.mark = had.mark
@@ -181,13 +186,14 @@ export const threadTime = (answer) => {
 
 /**
  * What Google has as unread in a conversation, by its read times: { start, reply }. In one line of talk it is all `start`. `upTo`: only
- * what came until then counts. Of replies the newest alone is known: when that came later, there may be others before it.
+ * what came until then counts. Of replies the newest alone is known. When that came later, there may be others before it: in a thread the
+ * person follows a read time says so to Google, and in another one it would make them follow it, with all that came since unread.
  */
 export function unreadIn(space, conv, upTo = null) {
   const late = (at) => upTo !== null && after(at, upTo)
   const since = (at, read) => Boolean(at) && after(late(at) ? upTo : at, read)
   if (conv.id === space.id) return { start: since(conv.last.at, space.read), reply: false }
-  return { start: !late(conv.top) && since(conv.top, space.read), reply: conv.r ? since(conv.reply, conv.r) : since(conv.asks, space.read) }
+  return { start: !late(conv.top) && since(conv.top, space.read), reply: conv.r ? since(conv.reply, conv.r) : !late(conv.asks) && since(conv.asks, space.read) }
 }
 export const isUnread = (space, conv, upTo = null) => {
   const { start, reply } = unreadIn(space, conv, upTo)
@@ -243,6 +249,7 @@ export function isKept(s) {
     [c.reply, c.asks, c.named].every(time) &&
     (c.top === undefined || (time(c.top) && typeof c.title === 'string')) &&
     (c.id === s.id || c.top !== undefined) &&
+    (c.first === undefined || time(c.first)) &&
     (c.r === undefined || c.r === null || time(c.r)) &&
     (c.mark === undefined || (typeof c.mark?.read === 'boolean' && [c.mark.to, c.mark.s, c.mark.r].every(time)))
   return (

@@ -4,6 +4,9 @@
 // A change writes new parts first, then the head that names them, then takes the old parts away. So a stop anywhere between leaves
 // a whole list, the old or the new one, and at most parts that no head names, which the next start takes away. The head also
 // says whose list it is, by a mark that only the sign-in in the secret store has too: a list of anybody else is never shown.
+//
+// What cannot be read may be there all the same, with marks that nobody else has: it stays named and is not written over, and is tried
+// again before each writing (`rest`).
 
 const HEAD = 'list'
 const PART = 'part/'
@@ -11,6 +14,8 @@ const PARTS = 16
 /** Of one part, as it is written: a value holds 1 MiB. One space at its largest is well under it (model.js, poll.js). */
 const MAX_BYTES = 900_000
 const AGAIN_MS = 5_000
+/** Of a value that could not be read. */
+const FAILED = { value: Symbol('failed') }
 const AGAIN_MAX_MS = 300_000
 
 /** Which part an entry is in: always the same one, so that a change writes few. */
@@ -38,12 +43,15 @@ function partsOf(entries) {
 }
 
 export class Keep {
-  /** What is written: by the part's name, { key, json }; no `json` for one that could not be read. */
+  /** What is written: by the part's name, { key, json }. */
   #parts = new Map()
   /** The head is one written or taken up here, not somebody else's. */
   #mine = false
-  /** The head could not be read: there may be a list. */
-  #blind = false
+  /** Whose head could not be read: there may be a list. */
+  #blind = null
+  /** Parts that could not be read yet, and those that were read since: the head names them until what is in them is written anew. */
+  #unread = new Set()
+  #late = new Set()
   /** Parts of a writing that failed. They go before the next one, so that however many fail, one lot is left. */
   #stray = new Set()
   #warned = false
@@ -64,38 +72,21 @@ export class Keep {
    */
   load(owner) {
     return this.#inLine(async () => {
-      this.#parts.clear()
-      this.#mine = this.#blind = false
+      this.#forget()
+      const head = await this.#head(owner)
+      if (!head) return null
       const { store } = this.#o
-      let head
-      try {
-        head = (await store.get(HEAD))?.value
-      } catch {
-        this.#blind = true
-        this.#o.warn('The kept list cannot be read.')
-        return null
-      }
-      if (!owner || head?.owner !== owner || !Array.isArray(head.parts)) {
-        // Not waited for: a storage that does not let go of the old list must not hold up the new one.
-        void this.drop()
-        return null
-      }
-      this.#mine = true
       const read = await Promise.all(
-        head.parts.map(async (key) => {
-          if (typeof key !== 'string' || !key.startsWith(PART)) return []
-          const n = key.split('/')[1]
-          let entries
-          try {
-            entries = (await store.get(key))?.value
-          } catch {
-            // It stays, and may be read at the next start.
-            this.#parts.set(n, { key })
-            return []
-          }
+        [...this.#unread].map(async (key) => {
+          const entries = (await store.get(key).catch(() => FAILED))?.value
+          if (entries === FAILED.value) return []
+          this.#unread.delete(key)
           // Broken: Google is asked for those again.
           if (!Array.isArray(entries)) return []
-          this.#parts.set(n, { key, json: JSON.stringify(entries) })
+          const n = key.split('/')[1]
+          // Two of a name: the second is one that could not be read for a while.
+          if (this.#parts.has(n)) this.#late.add(key)
+          else this.#parts.set(n, { key, json: JSON.stringify(entries) })
           return entries
         }),
       )
@@ -104,14 +95,48 @@ export class Keep {
     })
   }
 
-  /**
-   * Keeps a list. `still` is asked before each write: once the account is another, nothing more of it is written. What could not be read
-   * stays until there is something to put in its place.
-   */
+  /** The head, when it is `owner`'s; then what it names is `#unread`. */
+  async #head(owner) {
+    let head
+    try {
+      head = (await this.#o.store.get(HEAD))?.value
+    } catch {
+      if (!this.#blind) this.#o.warn('The kept list cannot be read.')
+      this.#blind = { owner }
+      return null
+    }
+    this.#blind = null
+    if (!owner || head?.owner !== owner || !Array.isArray(head.parts)) {
+      // Not waited for: a storage that does not let go of the old list must not hold up the new one.
+      void this.drop()
+      return null
+    }
+    this.#mine = true
+    for (const key of head.parts) if (typeof key === 'string' && key.startsWith(PART)) this.#unread.add(key)
+    return head
+  }
+
+  /** The entries that could not be read before and now can be. They are to be in the next `save`. */
+  rest() {
+    return this.#inLine(async () => {
+      if (this.#blind) await this.#head(this.#blind.owner)
+      const out = []
+      for (const key of this.#unread) {
+        const entries = (await this.#o.store.get(key).catch(() => FAILED))?.value
+        if (entries === FAILED.value) continue
+        this.#unread.delete(key)
+        this.#late.add(key)
+        if (Array.isArray(entries)) out.push(...entries)
+      }
+      return out
+    })
+  }
+
+  /** Keeps a list. `still` is asked before each write: once the account is another, nothing more of it is written. */
   save(head, entries, still) {
     return this.#inLine(async () => {
       const { store } = this.#o
-      if (this.#blind && !entries.length) return true
+      if (this.#blind) return false
       const parts = partsOf(entries)
       const next = new Map()
       const old = []
@@ -122,12 +147,7 @@ export class Keep {
           await store.delete(key)
           this.#stray.delete(key)
         }
-        for (const [n, had] of this.#parts) {
-          if (parts.has(n)) continue
-          // One that could not be read stays while there is nothing of its kind.
-          if (!had.json && !parts.has(`${n.split('.')[0]}.0`)) next.set(n, had)
-          else old.push(had.key)
-        }
+        for (const [n, had] of this.#parts) if (!parts.has(n)) old.push(had.key)
         for (const [n, list] of parts) {
           const had = this.#parts.get(n)
           const json = JSON.stringify(list)
@@ -143,7 +163,7 @@ export class Keep {
           }
         }
         if (!still()) return false
-        await store.set(HEAD, { ...head, parts: [...next.values()].map((p) => p.key) })
+        await store.set(HEAD, { ...head, parts: [...[...next.values()].map((p) => p.key), ...this.#unread] })
       } catch {
         for (const key of written) this.#stray.add(key)
         if (!this.#warned) this.#o.warn('The list cannot be kept. It is read again after a restart.')
@@ -153,8 +173,8 @@ export class Keep {
       this.#warned = false
       this.#parts = next
       this.#mine = true
-      this.#blind = false
-      for (const key of old) await store.delete(key).catch(() => {})
+      for (const key of [...old, ...this.#late]) await store.delete(key).catch(() => {})
+      this.#late.clear()
       return true
     })
   }
@@ -164,10 +184,7 @@ export class Keep {
    * list holds up no new one, and once that has a head only the old parts are left to take.
    */
   async drop() {
-    await this.#inLine(() => {
-      this.#parts.clear()
-      this.#mine = this.#blind = false
-    })
+    await this.#inLine(() => this.#forget())
     const { store, time, warn } = this.#o
     for (let failed = 0; ; failed++) {
       try {
@@ -185,10 +202,18 @@ export class Keep {
     }
   }
 
+  #forget() {
+    this.#parts.clear()
+    this.#unread.clear()
+    this.#late.clear()
+    this.#mine = false
+    this.#blind = null
+  }
+
   /** Takes away the parts no head names. */
   async #sweep() {
     const { store } = this.#o
-    const named = new Set([...this.#parts.values()].map((p) => p.key))
+    const named = new Set([...[...this.#parts.values()].map((p) => p.key), ...this.#unread, ...this.#late])
     let after
     do {
       const { keys, next } = await store.list({ prefix: PART, ...(after ? { after } : {}) })

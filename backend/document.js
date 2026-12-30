@@ -108,17 +108,18 @@ export function documentOf({ space, conv, raws, first, more, title, place, me, n
 
 /** Words of the writer's that look like what `wordsOf` says of files, wherever they stand and whatever bracket it is. */
 const LIKE_FILES = /[[\uff3b\u3010\u3014\u27e6\u2772](?=\s*(?:picture\s*:|file(?:\s+in\s+google\s+drive)?\s*:|\d+\s+more\s+files))/gi
-const unlike = (text) => text.replace(LIKE_FILES, '(')
+/** Words of the writer's, without what has a meaning of ours. */
+const escaped = (text) => apart(text).replace(LIKE_FILES, '(')
 /** A name that stands in brackets of ours has none of its own. */
-const plain = (name) => name.replace(/\[/g, '(').replace(/\]/g, ')')
+const plain = (name) => apart(name).replace(/\[/g, '(').replace(/\]/g, ')')
 
 /** What one message says, as text. Names of what is attached stand in brackets, and nothing of the writer's looks so. */
 function wordsOf(m) {
   if (m.deleted) return ''
-  const own = unlike(textOf(m.tree))
+  const own = textOf(m.tree).replace(LIKE_FILES, '(')
   const named = [...m.pictures.map((p) => `[picture: ${plain(p.name)}]`), ...m.files.map((f) => `[file${f.drive ? ' in Google Drive' : ''}: ${plain(f.name)}]`)]
   if (m.more) named.push(`[${m.more} more files]`)
-  return [m.quote ? `> ${unlike(apart(`${m.quote.who ? `${m.quote.who}: ` : ''}${m.quote.text}`))}` : '', own, ...named].filter(Boolean).join('\n')
+  return [m.quote ? `> ${escaped(`${m.quote.who ? `${m.quote.who}: ` : ''}${m.quote.text}`)}` : '', own, ...named].filter(Boolean).join('\n')
 }
 
 /** For `content` of the feed's contract: all messages, the oldest first; the first one and the newest stay when it is too long. */
@@ -142,7 +143,8 @@ const LIKE_OURS = /^(?=[-\u2010-\u2015\u2212\u2500\u2501\u30fc\ufe58\ufe63\uff0d
 /** What an agent gets with the person's notes: each message under a line that says whose it is and when, the oldest first. */
 export function itemText(doc) {
   const one = (m) => {
-    const about = [m.mine ? `${m.who} (the person)` : m.app ? `${m.who} (a Chat app)` : m.who, `${m.time.slice(0, 16).replace('T', ' ')} UTC`, ...(m.edited ? ['edited'] : [])]
+    const who = escaped(m.who)
+    const about = [m.mine ? `${who} (the person)` : m.app ? `${who} (a Chat app)` : who, `${m.time.slice(0, 16).replace('T', ' ')} UTC`, ...(m.edited ? ['edited'] : [])]
     const words = wordsOf(m).replace(LIKE_OURS, '> ')
     return `${LINE} ${about.join(', ')} ${LINE}\n${m.deleted ? '(This message was deleted.)' : words || '(This message has no text.)'}\n`
   }
@@ -155,7 +157,7 @@ export function itemText(doc) {
     texts.splice(first, 1)
     gone = true
   }
-  const text = [`A conversation in Google Chat, the oldest message first: ${clean(doc.title, 200)}`, ...(doc.place ? [`In the space ${clean(doc.place, 120)}`] : []), ...(gone ? ['(Older messages are left out here. They are in Google Chat.)'] : []), '', ...texts].join('\n').trim()
+  const text = [`A conversation in Google Chat, the oldest message first: ${escaped(clean(doc.title, 200))}`, ...(doc.place ? [`In the space ${escaped(clean(doc.place, 120))}`] : []), ...(gone ? ['(Older messages are left out here. They are in Google Chat.)'] : []), '', ...texts].join('\n').trim()
   if (bytes(text) <= ITEM_BYTES) return text
   // A cut character at the end becomes none.
   const start = new TextDecoder().decode(new TextEncoder().encode(text).subarray(0, ITEM_BYTES)).replace(/\ufffd$/, '')

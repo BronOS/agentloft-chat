@@ -5,7 +5,8 @@
 //   for one that was edited or deleted moves nothing in the list. They are in memory
 //   alone, while a page shows them and for some minutes after, so that opening it again or moving it costs nothing. None is ever kept.
 // - What is shown stays shown while Google cannot be asked, and the page says why. What the person has no access to any more is gone here at
-//   once: a conversation that Google does not give or that left the list, and all of an account that was signed out, or is another.
+//   once: a conversation that Google does not give, and all of an account whose sign-in ended, or that is another. One that only left the list,
+//   for its age or for many newer ones, is read by its id as before.
 
 import { whyFailed } from './account.js'
 import { itemText } from './document.js'
@@ -26,13 +27,17 @@ const TEXT_MS = 5_000
 
 const GONE = {
   why: 'gone',
-  title: 'This conversation is no longer in the list',
-  text: 'It was deleted in Google Chat, you are no longer in it, or nothing new came for 30 days.',
+  title: 'This conversation is no longer in Google Chat',
+  text: 'It was deleted there, or you are no longer in it.',
 }
 const NOT_IN = {
   signedOut: { why: 'signedOut', title: 'Google Chat is signed out', text: 'Sign in again in Settings › Plugins › Google Chat. Then open this conversation from Inbox once more.' },
+  ended: { why: 'ended', title: 'The sign-in to Google Chat ended', text: 'Sign in again in Settings › Plugins › Google Chat. Then this conversation comes back.' },
   other: { why: 'other', title: 'This conversation is from an earlier sign-in', text: 'Google Chat was signed in anew since, maybe with another Google account. Close this, and open the conversation from Inbox again.' },
 }
+/** Google refuses all of a conversation so, and not only for now. */
+const LOST = ['notFound', 'refused', 'scope', 'personal']
+const UNLISTED = 'It is no longer in the list, for it is old or many newer ones came. It can be read here and sent to an agent, but not marked.'
 /** A mark that is kept here (marking.js), and why. */
 const KEPT = {
   read: 'Marked read here. Google Chat still shows it unread: it has one read time for a whole space, and other messages before this one are not read yet.',
@@ -55,8 +60,9 @@ export class Chats {
   /**
    * @param {{ account: import('./account.js').Account, source: () => import('./source.js').Source, time: import('./limit.js').Time,
    *   put: (bytes: Uint8Array, type: string) => Promise<any>,
-   *   label: (placement: number, state: { read: boolean, busy: boolean, off: boolean, web: boolean }) => void }} o
-   *   `label` is for the buttons in the view's header; `off`: it cannot be marked, for it is not of the account there is, or nothing of
+   *   label: (placement: number, state: { read: boolean, busy: boolean, off: boolean, web: boolean }) => void,
+   *   title: (placement: number, title: string) => void }} o `title` is for the view's tab: a conversation's may have words of a message;
+   *   `label` is for the buttons in the view's header; `off`: it cannot be marked, for it is not of the account there is or not in the list, or nothing of
    *   it was shown yet that could be read; `web`: Google said where it is
    */
   constructor(o) {
@@ -129,7 +135,7 @@ export class Chats {
    */
   async mark(id, owner = this.#o.account.owner, placement) {
     const e = this.#open.get(keyOf(owner, id))
-    if (!e || e.marking || this.#notIn(e)) return null
+    if (!e || e.marking || this.#notIn(e) || !this.#o.source().item(id)) return null
     const read = !this.#isRead(e)
     const upTo = read ? this.#sawIn(e, placement) : undefined
     if (read && !upTo) return null
@@ -170,7 +176,9 @@ export class Chats {
     for (const e of this.#open.values()) {
       if (this.#notIn(e)) continue
       const there = Boolean(this.#o.source().item(e.id))
-      if (e.doc && !there) this.#lose(e, GONE)
+      // It may be old, or gone from Google Chat: that says it.
+      if (e.doc && e.listed && !there && this.#pagesOf(e).length) void this.#load(e)
+      e.listed = there
       if (this.#follow(e)) this.#tell(e)
       this.#label(e)
       if ((e.trouble === GONE ? there : e.trouble?.again) && this.#pagesOf(e).length && this.#o.time.steady() - e.failedAt >= AGAIN_MS) void this.#load(e)
@@ -190,6 +198,7 @@ export class Chats {
         e.over.abort()
         Object.assign(e, { doc: null, trouble: null, unmarked: null, over: new AbortController() })
         e.pictures.clear()
+        this.#name(e, 'Conversation')
       } else if (!not && !e.doc && !e.trouble && this.#pagesOf(e).length) void this.#load(e)
       this.#label(e)
       this.#tell(e)
@@ -225,14 +234,21 @@ export class Chats {
     const { account } = this.#o
     if (account.owner === undefined) return { ...say(account.status().problem?.why), why: 'waiting' }
     if (account.owner === null || !e.owner) return NOT_IN.signedOut
-    return account.owner === e.owner ? null : NOT_IN.other
+    if (account.owner !== e.owner) return NOT_IN.other
+    return account.signedIn ? null : NOT_IN.ended
   }
 
   /** Nothing of it is shown or given any more. */
   #lose(e, trouble) {
     Object.assign(e, { doc: null, trouble, failedAt: this.#o.time.steady() })
     e.pictures.clear()
+    this.#name(e, 'Conversation')
     this.#tell(e)
+  }
+
+  /** Its tab has the words of a thread's first message, which may be others by now, or none. */
+  #name(e, title) {
+    for (const { page } of this.#pagesOf(e)) this.#o.title(page.placement, title)
   }
 
   #load(e) {
@@ -249,17 +265,19 @@ export class Chats {
     try {
       if (this.#notIn(e)) return
       e.active = this.#o.source().item(e.id)?.active
-      const doc = await this.#o.source().whole(e.id)
+      const doc = await this.#o.source().whole(e.id, e.doc)
       if (signal.aborted) return
       if (doc.messages.length) {
         const readTime = `${new Date(this.#o.time.now()).toISOString().slice(0, 16).replace('T', ' ')} UTC`
         Object.assign(e, { doc, readAt: this.#o.time.steady(), readTime, trouble: null })
+        // Of one that is not in the list nobody may know a better one than its tab has.
+        if (doc.title !== 'Conversation') this.#name(e, doc.title)
       } else this.#lose(e, GONE)
     } catch (err) {
       if (signal.aborted) return
       e.failedAt = this.#o.time.steady()
       e.trouble = err?.kind === 'notFound' ? GONE : wordsFor(whyFailed(err) ?? 'odd')
-      if (e.trouble === GONE || err?.kind === 'refused') this.#lose(e, e.trouble)
+      if (LOST.includes(err?.kind)) this.#lose(e, e.trouble)
     } finally {
       e.loading = null
       if (!signal.aborted) {
@@ -311,11 +329,12 @@ export class Chats {
     const notice = e.trouble ?? e.unmarked ?? null
     if (!e.doc) return { state: e.loading || !e.trouble ? 'loading' : 'none', notice, messages: [] }
     const { title, place, gap, fresh, messages } = e.doc
+    const source = this.#o.source()
     const now = this.#o.time.steady()
     return {
       state: 'ready',
       notice,
-      kept: KEPT[e.kept] ?? '',
+      kept: source.isRead && !source.item(e.id) ? UNLISTED : (KEPT[e.kept] ?? ''),
       upTo: e.doc.upTo,
       title,
       place,
@@ -353,7 +372,7 @@ export class Chats {
   #label(e) {
     const read = this.#isRead(e)
     const state = { read, busy: Boolean(e.marking), web: Boolean(this.address(e.id, e.owner)) }
-    for (const { page } of this.#pagesOf(e)) this.#o.label(page.placement, { ...state, off: Boolean(this.#notIn(e)) || (!read && !this.#sawIn(e, page.placement)) })
+    for (const { page } of this.#pagesOf(e)) this.#o.label(page.placement, { ...state, off: Boolean(this.#notIn(e)) || !this.#o.source().item(e.id) || (!read && !this.#sawIn(e, page.placement)) })
   }
 
   /** Lets go of what no page shows: after some minutes, or when there are more than a few. */

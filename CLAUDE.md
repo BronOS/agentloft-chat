@@ -41,9 +41,12 @@ In the agentloft checkout (`../agentloft`): `docs/plugins/guide.md` is the plugi
   `lastReadTime` (`test/http.test.mjs`).
 - A view belongs to the account it was opened with: its key has both (`keyOf` in `chats.js`), so an old tab never shows, sends or marks for
   the next account (`test/chats.test.mjs`).
-- Mark read in a view goes up to what its page said it has drawn (`saw`), not to what the backend has.
+- Mark read in a view goes up to what its page said the person had before them (`saw`), not to what the backend has: not past a
+  "new message" line (`e2e/chat.spec.ts`).
   From Inbox's list it goes up to what the list has now: the contract's `setRead` has only ids.
-- What the person has no access to any more is neither shown nor sent (`test/chats.test.mjs`).
+- What Google refuses, or whose sign-in ended, is neither shown nor sent. A conversation that only fell out of the list is read by its id as
+  before, but not marked (`test/chats.test.mjs`).
+- What the storage cannot give stays named and is not written over: it may have marks that nobody else has (`test/keep.test.mjs`).
 - A look reads a space back to the first day it has not read, ten pages at most and 200 more pages a look. `from` of a space says since when all is known,
   and no mark moves the space's read time over what is not.
 - A mark never reaches further than the person saw and never changes another conversation; one that Google cannot take so is kept here, says

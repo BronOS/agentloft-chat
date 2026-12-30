@@ -46,28 +46,37 @@ test('a part that is lost or broken costs its entries alone', async () => {
   assert.equal((await keep(r).load('O')).entries.length, 64 - lost)
 })
 
-test('one reading that fails loses nothing: it is there at the next start, whatever is kept meanwhile', async () => {
+test('what cannot be read stays named and is not written over, and comes back once it can be read', async () => {
+  const all = entries(64, { mark: 'only here' })
   for (const what of ['list', 'part/']) {
     const r = rig()
-    await keep(r).save({ owner: 'O' }, entries(64), always)
-    let once = true
+    await keep(r).save({ owner: 'O' }, all, always)
+    let shut = true
+    let one = null
     r.store.fail = (op, key) => {
-      if (op === 'get' && key.startsWith(what) && once) throw ((once = false), new Error('busy'))
+      if (shut && op === 'get' && key.startsWith(what) && (one ??= key) === key) throw new Error('busy')
     }
     const k = keep(r)
     const got = (await k.load('O'))?.entries ?? []
-    assert.ok(!once && got.length < 64, what)
-    // Google is out of reach: what is here is kept, and that is less.
-    assert.equal(await k.save({ owner: 'O' }, got, always), true)
-    assert.equal((await keep(r).load('O')).entries.length, 64, what)
-    // It answers: what it says takes the place of what could not be read, and of that nothing is left behind.
-    once = true
-    const next = keep(r)
-    await next.load('O')
-    await next.save({ owner: 'O' }, entries(64, { n: 'new' }), always)
+    assert.ok(got.length < 64, what)
+    // Google has some of it meanwhile, also of what cannot be read.
+    const now = [...got, { id: 't1', n: 'new' }, { id: 't2', n: 'new' }]
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(await k.rest(), [])
+      await k.save({ owner: 'O' }, [...now, { id: 'x', i }], always)
+    }
+    // A stop now, and another start that cannot read it either.
+    await (await keep(r)).load('O')
+    assert.equal(new Set([...r.store.data].filter(([key]) => key.startsWith('part/')).flatMap(([, v]) => JSON.parse(v)).filter((e) => e.mark).map((e) => e.id)).size, 64, what)
+    shut = false
+    const rest = await k.rest()
+    assert.deepEqual(new Set([...got, ...rest].map((e) => e.id)), new Set(all.map((e) => e.id)), what)
+    assert.deepEqual(await k.rest(), [])
+    // Written anew, nothing of it is there twice.
+    assert.equal(await k.save({ owner: 'O' }, all, always), true)
     const last = await keep(r).load('O')
-    assert.deepEqual([last.entries.length, last.entries.every((e) => e.n === 'new')], [64, true], what)
-    assert.deepEqual([...r.store.data.keys()].filter((x) => x.startsWith('part/')).sort(), last.head.parts.filter(Boolean).sort(), what)
+    assert.deepEqual([last.entries.length, last.entries.every((e) => e.mark)], [64, true], what)
+    assert.deepEqual([...r.store.data.keys()].filter((x) => x.startsWith('part/')).sort(), last.head.parts.sort(), what)
   }
 })
 

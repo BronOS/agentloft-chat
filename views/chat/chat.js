@@ -29,6 +29,7 @@ function show(head) {
     $('news').replaceChildren()
     messages.clear()
     first = true
+    saw = below = ''
     return
   }
   if ($('title').textContent !== head.title) $('title').textContent = head.title
@@ -38,8 +39,22 @@ function show(head) {
   if (stays) toEnd()
   else if (came) news(came)
   first = false
-  // What Mark read is about: what came after it was never on this page.
-  view.post({ chat, do: 'saw', upTo: head.upTo }).catch(() => {})
+  below = head.upTo
+  see()
+  // The backend may have started anew, and not know it any more.
+  report()
+}
+
+/** What Mark read is about: up to when the person had it before them, and what is on the page and may still be below. */
+let saw = ''
+let below = ''
+const report = () => saw && view.post({ chat, do: 'saw', upTo: saw }).catch(() => {})
+function see() {
+  const last = $('messages').lastElementChild
+  if (below === saw || !(stays || (last && last.getBoundingClientRect().top < innerHeight))) return
+  saw = below
+  $('news').replaceChildren()
+  report()
 }
 
 function tell({ state, notice }) {
@@ -195,6 +210,7 @@ function toEnd() {
 addEventListener('scroll', () => {
   stays = atEnd() || Math.abs(scrollY - put) < 2
   if (atEnd()) $('news').replaceChildren()
+  see()
 }, { passive: true })
 addEventListener('resize', () => stays && toEnd())
 new ResizeObserver(() => stays && toEnd()).observe($('chat'))

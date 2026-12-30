@@ -596,6 +596,21 @@ test('a slow mark holds up its own space alone, and marks that nobody answers en
   hold.open()
   assert.deepEqual((await slow).done, ['spaces/S0'])
 
+  // Nobody answers the first four: the others of their own spaces are given up, and no other space's, though they waited too.
+  g.space({ id: 'OPS', title: 'Backend', read: 1_000, seen: { a: 900, b: 900, c: 900 }, messages: ['a', 'b', 'c'].flatMap((id) => [{ id, from: 'me', ago: 50, text: id }, { from: MAREK, ago: 9, text: 'answer', thread: id }]) })
+  await w.pass(3 * MINUTE)
+  w.before = async ({ name, id }) => {
+    if (name !== 'setThreadRead' && !['spaces/S8', 'spaces/S9', 'spaces/S10', 'spaces/S11'].includes(id)) return undefined
+    await new Promise((go) => w.clock.after(20_000, go))
+    throw new TypeError('no answer')
+  }
+  w.asked.length = 0
+  const some = mark(w, true, 'OPS/threads/a', 'OPS/threads/b', 'OPS/threads/c', ...Array.from({ length: 10 }, (_, i) => `S${i + 2}`))
+  await w.pass(MINUTE)
+  const { done: well, refused: ill } = await some
+  assert.deepEqual([well.length, ill.map((r) => r.id.slice(7)).sort()], [6, ['OPS/threads/a', 'OPS/threads/b', 'OPS/threads/c', 'S10', 'S11', 'S8', 'S9']])
+  assert.equal(w.count('setThreadRead'), 1)
+
   let [now, most] = [0, 0]
   w.before = async ({ name }) => {
     if (name !== 'setSpaceRead') return undefined
@@ -606,11 +621,14 @@ test('a slow mark holds up its own space alone, and marks that nobody answers en
   }
   let end = null
   const start = w.clock.run
-  const marking = w.source.setRead({ ids: Array.from({ length: 98 }, (_, i) => `spaces/S${i + 2}`), read: true }).then((r) => ((end = w.clock.run), r))
+  const marking = w.source.setRead({ ids: Array.from({ length: 88 }, (_, i) => `spaces/S${i + 12}`), read: true }).then((r) => ((end = w.clock.run), r))
   await w.pass(5 * MINUTE)
   const { done, refused } = await marking
-  assert.deepEqual([done.length, refused.length, new Set(refused.map((r) => r.reason))], [0, 98, new Set(['offline'])])
-  assert.ok(end - start <= MINUTE && most <= 4, `${end - start} ms, ${most} at once`)
+  assert.deepEqual([done.length, refused.length, new Set(refused.map((r) => r.reason))], [0, 88, new Set(['offline'])])
+  assert.ok(end - start < MINUTE && most <= 4, `${end - start} ms, ${most} at once`)
+  // None goes out later, when nobody waits for it.
+  assert.ok(w.asked.filter((a) => a.name === 'setSpaceRead' && a.at > end).length === 0)
+  assert.equal(item(w, 'S50').read, false)
 })
 
 test('more than a thousand: the newest stay, read or not', limit, async () => {
@@ -621,4 +639,74 @@ test('more than a thousand: the newest stay, read or not', limit, async () => {
   assert.equal(w.reader.items.size, 1_000)
   assert.deepEqual([item(w, 'S0')?.read, item(w, 'S999')?.read, item(w, 'S1000')], [true, false, undefined])
   assert.equal(w.reader.state.text, 'Only the newest 1,000 are here.')
+})
+
+test('thread read times that nobody answers keep no other space away: what was not tried comes first at the next look', limit, async () => {
+  const g = google()
+  for (let s = 0; s < 8; s++) g.space({ id: `T${s}`, title: `T${s}`, read: 60, messages: [{ id: 'a', from: MAREK, ago: 9 + s, text: 'x' }, { from: LENA, ago: 5 + s, text: 'y', thread: 'a' }] })
+  for (let s = 0; s < 20; s++) g.space({ id: `D${s}`, type: 'DIRECT_MESSAGE', read: 600, messages: [{ from: DANA, ago: 300 + s, text: 'x' }] })
+  const w = world({ google: g })
+  w.before = async ({ name }) => {
+    if (name !== 'threadRead') return undefined
+    await new Promise((go) => w.clock.after(20_000, go))
+    throw new TypeError('no answer')
+  }
+  void w.begin()
+  await w.pass(5 * MINUTE)
+  assert.equal(ids(w).filter((i) => i.startsWith('D')).length, 20)
+  w.before = async () => {}
+  await w.pass(25 * MINUTE)
+  assert.equal(w.reader.items.size, 28)
+})
+
+test('a deleted first message takes its words with it, and so does an edited one: from the list, over a restart, however old it is', limit, async () => {
+  const g = google()
+  const old = 45 * 24 * 60
+  g.space({ id: 'OPS', title: 'Backend', read: 0, messages: [
+    { id: 'new', from: MAREK, ago: 50, text: 'secret one' }, { from: LENA, ago: 40, text: 'a', thread: 'new' },
+    { id: 'mine', from: 'me', ago: 50, text: 'secret two' }, { from: LENA, ago: 40, text: 'b', thread: 'mine' },
+    { id: 'old', from: MAREK, ago: old, text: 'secret three' }, { from: LENA, ago: 40, text: 'c', thread: 'old' },
+    { id: 'edit', from: MAREK, ago: old, text: 'secret four' }, { from: LENA, ago: 40, text: 'd', thread: 'edit' },
+  ] })
+  let w = await from(g)
+  const titles = () => ['new', 'mine', 'old', 'edit'].map((t) => item(w, `OPS/threads/${t}`).title)
+  assert.deepEqual(titles(), ['Backend: secret one', 'Backend: secret two', 'Backend: secret three', 'Backend: secret four'])
+  for (const t of ['new', 'mine', 'old']) g.edit('OPS', `${t}.${t}`, null)
+  g.edit('OPS', 'edit.edit', { text: 'plain', formattedText: 'plain' })
+  w = await w.again()
+  await w.begin()
+  await w.pass(6 * 60 * MINUTE + 5 * MINUTE)
+  assert.deepEqual(titles(), ['Backend', 'Backend', 'Backend', 'Backend: plain'])
+  await w.pass(MINUTE)
+  assert.ok(![...w.store.data.values()].some((v) => v.includes('secret')))
+})
+
+test('a kept mark whose part of the storage cannot be read at the start is there once it can be', limit, async () => {
+  const g = google()
+  g.space({ id: 'OPS', title: 'Backend', read: 60, messages: [{ id: 'early', from: MAREK, ago: 50, text: 'early' }, { id: 'late', from: LENA, ago: 40, text: 'late' }] })
+  let w = await from(g)
+  await mark(w, true, 'OPS/threads/late')
+  for (const what of ['part/', 'list']) {
+    w = await w.again()
+    w.store.fail = (op, key) => {
+      if (op === 'get' && key.startsWith(what)) throw new Error('busy')
+    }
+    await w.begin()
+    await w.pass(5 * MINUTE)
+    assert.equal(item(w, 'OPS/threads/late').read, false, `${what}: Google says so`)
+    w.store.fail = () => {}
+    await w.pass(5 * MINUTE)
+    assert.deepEqual([item(w, 'OPS/threads/late').read, item(w, 'OPS/threads/early').read], [true, false], what)
+  }
+})
+
+test('more than 150 threads of a space: the newest are listed, and the list says that something is left out', limit, async () => {
+  const g = google()
+  g.space({ id: 'OPS', title: 'Backend', messages: Array.from({ length: 160 }, (_, i) => ({ id: `t${i}`, from: MAREK, ago: 500 - i, text: `${i}` })) })
+  const w = await from(g)
+  const says = 'Of some busy spaces only the newest messages are looked at.'
+  assert.deepEqual([w.reader.items.size, w.reader.state.text], [150, says])
+  g.say('OPS', { from: MAREK, ago: 0, text: 'one more' })
+  await w.pass(5 * MINUTE)
+  assert.deepEqual([w.reader.items.size, w.reader.state.text], [150, says])
 })

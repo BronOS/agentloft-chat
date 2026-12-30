@@ -48,6 +48,9 @@ export default definePlugin({
         ctx.actions.update('read', { target, label: read ? 'Mark unread' : 'Mark read', busy, disabled: off }).catch(() => {})
         ctx.actions.update('web', { target, disabled: !web }).catch(() => {})
       },
+      title: (placement: number, title: string) => {
+        ctx.views.list({ view: CHAT }).then((views) => views.find((v) => v.placement === placement)?.setTitle(cut(title, 80))).catch(() => {})
+      },
     })
     const source: Source = new Source({
       account,

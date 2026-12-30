@@ -111,12 +111,14 @@ export function world({ google = new Chat(), values = {}, store = new Store(), k
   r.google = (token, name, signal, args, o) => call(name, args, { ...o, token, signal })
   // The opened conversations, and what agentloft is asked for them.
   w.labels = new Map()
+  w.titles = new Map()
   w.chats = new Chats({
     account: r.account,
     source: () => w.source,
     time: clock,
     put: async (bytes, type) => ({ $blob: `${type}/${bytes.length}` }),
     label: (placement, state) => void w.labels.set(placement, state),
+    title: (placement, title) => void w.titles.set(placement, title),
   })
   /** A window that shows a conversation, with what it was told. */
   w.page = (id, { instance = `i${++count}`, placement = instance, owner = r.account.owner } = {}) => {
