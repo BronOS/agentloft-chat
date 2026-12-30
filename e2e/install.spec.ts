@@ -17,7 +17,7 @@ test.afterAll(async () => {
 
 test('from a git tag: it installs, runs, and shows its settings page', async ({ context, page }) => {
   const repo = join(daemon.home, 'repo.git')
-  execFileSync('git', ['clone', '-q', '--bare', PLUGIN, repo])
+  execFileSync('git', ['clone', '-q', '--bare', '--no-tags', PLUGIN, repo])
   execFileSync('git', ['-C', repo, 'tag', 'v1.0.0'])
   const client = await daemon.trusted()
   const { project } = await freshProject(daemon, client, 'chat', 1)
