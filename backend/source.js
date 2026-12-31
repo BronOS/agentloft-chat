@@ -123,6 +123,8 @@ export class Source {
   /** The account's own problem stops all calls, by the last that was heard. */
   #accountStops = false
   #looking = null
+  /** Who waits for the end of a look: each is told whether it went well. */
+  #asked = []
   #stopped = false
   #unkept = false
   #wasSignedIn = false
@@ -229,9 +231,28 @@ export class Source {
     this.#latch.wake()
   }
 
+  /**
+   * The person asks for what is new: a look as the clock would make it, now. Answers once it is over, `looked` says whether it went well. One
+   * that is under way counts, and while Google asks to wait there is none.
+   */
+  refresh() {
+    if (this.#stopped || !this.#owner || !this.#o.account.signedIn || !this.#settings || this.#pace.held()) return Promise.resolve({ looked: false })
+    if (!this.#looking) {
+      // The person's press is no reason to wait longer after the next failure.
+      this.#due = this.#failed = 0
+      this.#latch.wake()
+    }
+    return new Promise((go) => this.#asked.push(go))
+  }
+
+  #answer(looked) {
+    for (const go of this.#asked.splice(0)) go({ looked })
+  }
+
   /** Keeps what is not kept yet: the plugin stops. */
   async stop() {
     this.#stopped = true
+    this.#answer(false)
     this.#looking?.abort()
     this.#unkept = true
     await this.#keepNow()
@@ -251,7 +272,7 @@ export class Source {
       name: 'Google Chat',
       scope: `Unread chats, and read ones of the last ${days === 1 ? 'day' : `${days} days`}`,
       gives: 'items',
-      can: ['open', 'setRead', ...(fullText ? ['content'] : []), ...(s.hasClient ? ['signIn'] : [])],
+      can: ['open', 'setRead', 'refresh', ...(fullText ? ['content'] : []), ...(s.hasClient ? ['signIn'] : [])],
     }
   }
 
@@ -608,11 +629,14 @@ export class Source {
     while (!this.#stopped) {
       await this.#adopt()
       if (this.#owner === undefined || !account.signedIn || !this.#settings) {
+        this.#answer(false)
         await this.#latch.wait()
         continue
       }
       const wait = Math.max(this.#due - time.steady(), this.#pace.held())
       if (wait > 0) {
+        // Google asked to wait before the look began, maybe for hours.
+        if (this.#pace.held()) this.#answer(false)
         await this.#latch.wait(wait)
         continue
       }
@@ -635,6 +659,7 @@ export class Source {
     this.#count++
     // This one is under way: what wants another from here on says so.
     this.#due = Infinity
+    let looked = false
     try {
       // Whose messages are the person's own has to be known first.
       if (!account.user) {
@@ -695,6 +720,7 @@ export class Source {
       if (all) this.#allAt = now
       if (texts) this.#textsAt = time.now()
       this.#o.chats?.looked()
+      looked = true
       const every = Math.min(this.#settings.every, this.#pace.held() || Infinity)
       this.#due = Math.min(this.#due, time.steady() + every)
     } catch (e) {
@@ -712,6 +738,8 @@ export class Source {
       if (this.#looking === mine) this.#looking = null
       this.#show()
       this.#tell()
+      // One given up has another after it.
+      if (!mine.signal.aborted) this.#answer(looked)
     }
   }
 

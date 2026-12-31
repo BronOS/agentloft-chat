@@ -188,7 +188,7 @@ Deno.test('Inbox takes the list, marks and reads a conversation, and hears of it
   assertEquals(page.items.map((i: { title: string }) => i.title), ALL)
   assertEquals([page.total, page.state.state], [ALL.length, 'ok'])
   assertEquals([...new Set(p.events.map((e) => e.project))].sort(), ['p1', 'p2'])
-  assertEquals(await p.call('describe'), { name: 'Google Chat', scope: 'Unread chats, and read ones of the last 7 days', gives: 'items', can: ['open', 'setRead', 'content', 'signIn'] })
+  assertEquals(await p.call('describe'), { name: 'Google Chat', scope: 'Unread chats, and read ones of the last 7 days', gives: 'items', can: ['open', 'setRead', 'refresh', 'content', 'signIn'] })
   const { id, rev } = page.items.find((i: { title: string }) => i.title === DM)
   assertEquals((await p.call('content', { id, rev })).parts.length, 5)
   const told = p.events.length

@@ -710,3 +710,61 @@ test('more than 150 threads of a space: the newest are listed, and the list says
   await w.pass(5 * MINUTE)
   assert.deepEqual([w.reader.items.size, w.reader.state.text], [150, says])
 })
+
+/** What a press on refresh comes to, or `waits` while it is not answered. */
+const pressed = (w) => {
+  const r = { said: 'waits' }
+  void w.source.refresh().then((v) => (r.said = v.looked))
+  return r
+}
+
+test('the person asks for a look: it is made now, many presses are one, and it is answered once it is over', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: DANA, ago: 5, text: 'first' }] })
+  const w = await from(g)
+  await w.pass(5_000)
+  assert.ok(w.source.describe().can.includes('refresh'))
+  g.space({ id: 'DM2', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: LENA, ago: 0, text: 'news' }] })
+  const held = gate()
+  w.before = async () => void (await held)
+  const asked = w.asked.length
+  const all = [pressed(w), pressed(w), pressed(w)]
+  await w.settle()
+  assert.deepEqual([all.map((p) => p.said), w.asked.length - asked], [['waits', 'waits', 'waits'], 1])
+  held.open()
+  w.before = async () => {}
+  await w.settle()
+  assert.deepEqual([all.map((p) => p.said), ids(w)], [[true, true, true], ['DM', 'DM2']])
+})
+
+test('a look asked for while Google is out of reach is tried at once and says no; while it asks to wait there is none', limit, async () => {
+  const g = google()
+  g.space({ id: 'DM', type: 'DIRECT_MESSAGE', read: 60, messages: [{ from: DANA, ago: 5, text: 'first' }] })
+  const w = await from(g)
+  w.before = async () => { throw new TypeError('x') }
+  await w.pass(30 * MINUTE)
+  let asked = w.asked.length
+  const no1 = pressed(w)
+  await w.settle()
+  assert.deepEqual([no1.said, w.asked.length > asked, w.reader.state.state], [false, true, 'error'])
+  w.before = async () => {}
+  const yes = pressed(w)
+  await w.settle()
+  assert.deepEqual([yes.said, w.reader.state.state], [true, 'ok'])
+  w.before = async () => no(429, 'RATE_LIMIT_EXCEEDED', 'x', { 'retry-after': '600' })
+  await w.pass(3 * MINUTE)
+  asked = w.asked.length
+  const held = pressed(w)
+  await w.settle()
+  assert.deepEqual([held.said, w.asked.length - asked], [false, 0])
+  // Stopped, nobody waits for it any more.
+  w.before = async () => {}
+  await w.pass(20 * MINUTE)
+  w.before = () => new Promise(() => {})
+  const last = pressed(w)
+  await w.settle()
+  assert.equal(last.said, 'waits')
+  void w.source.stop()
+  await w.settle()
+  assert.equal(last.said, false)
+})
